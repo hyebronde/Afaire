@@ -17,6 +17,7 @@ function load() {
   Object.keys(d).forEach(function (k) { out[k] = d[k]; });
   out.settings = Object.assign({}, DEF.settings, d.settings || {});
   out.settings.breathTimes = Object.assign({}, DEF.settings.breathTimes, (d.settings || {}).breathTimes || {});
+  out.journal = out.journal || {};
   return out;
 }
 var saveTimer = null;
@@ -111,13 +112,6 @@ function buildReminders() {
     var at = atTime(it.date, it.time) - r * 60000;
     add('i' + it.id, at, it.title, (r ? 'In ' + (r >= 60 ? (r / 60) + ' h' : r + ' min') + ' · ' : '') + it.time + (it.location ? ' · ' + it.location : ''));
   });
-  for (var i = 0; i < 8; i++) {
-    var d = addDays(today(), i), log = S.pillLog[d] || {}, bdone = S.breath[d] || {};
-    S.pills.forEach(function (p) { if (!log[p.id] && p.time) add('p' + p.id + d, atTime(d, p.time), 'Time for ' + p.name, p.dose + (p.how ? ' · ' + p.how : '')); });
-    if (S.settings.breathRemind) SESSIONS.forEach(function (s) {
-      if (!bdone[s[0]]) add('b' + s[0] + d, atTime(d, S.settings.breathTimes[s[0]]), s[1] + ' breathing', 'Five minutes to slow down. ' + BREATH[s[2]].label + '.');
-    });
-  }
   return out.sort(function (a, b) { return a.at - b.at; }).slice(0, 380);
 }
 function api(path, body) {

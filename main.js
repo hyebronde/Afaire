@@ -95,7 +95,7 @@ var REMIND = [['', 'Default'], [-1, 'No reminder'], [0, 'At the time'], [5, '5 m
 function itemSheet(it, onSave, onDelete) {
   var isNew = !it.id && onDelete == null;
   var type = it.type || 'event';
-  var b = '<div class="seg glass" style="margin-bottom:12px">' + [['event', 'Event'], ['task', 'Task']].map(function (o) { return '<button type="button" class="rp' + (type === o[0] ? ' on' : '') + '" data-a="itype" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div><input type="hidden" name="type" value="' + type + '">';
+  var b = '<div class="seg glass" style="margin-bottom:12px">' + [['event', 'Event'], ['task', 'To-do']].map(function (o) { return '<button type="button" class="rp' + (type === o[0] ? ' on' : '') + '" data-a="itype" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div><input type="hidden" name="type" value="' + type + '">';
   b += fld('Title', '<input class="inp" name="title" required value="' + esc(it.title || '') + '" placeholder="What is it?">');
   b += '<div class="two">' + fld('Date', '<input class="inp" type="date" name="date" value="' + (it.date || '') + '">') + fld('Time', '<input class="inp" type="time" name="time" value="' + (it.time || '') + '">') + '</div>';
   b += '<div data-show="event"' + (type === 'event' ? '' : ' class="hide"') + '><div class="two">' + fld('Ends', '<input class="inp" type="time" name="endTime" value="' + (it.endTime || '') + '">') + fld('Place', '<input class="inp" name="location" value="' + esc(it.location || '') + '">') + '</div></div>';
@@ -106,7 +106,7 @@ function itemSheet(it, onSave, onDelete) {
   if (lk) b += '<a class="chip rp" href="' + esc(lk[0]) + '" target="_blank" rel="noopener" style="margin:2px 0 10px;height:34px;padding:0 14px">' + ic('chev', 14, 'stroke-width:2.2') + 'Open link</a>';
   b += '<button class="pill dark rp">' + ic('check', 18, 'stroke-width:2.2') + 'Save</button>';
   if (onDelete) b += '<button type="button" class="pill rp mt" style="color:#B3413B" data-a="sheetDel">' + ic('trash', 18) + 'Delete</button>';
-  openSheet(isNew ? 'New ' + type : 'Edit', b, function (f) {
+  openSheet(isNew ? (type === 'task' ? 'New to-do' : 'New event') : (type === 'task' ? 'Edit to-do' : 'Edit event'), b, function (f) {
     var out = { type: f.type, title: f.title.trim(), date: f.date, time: f.time, endTime: f.type === 'event' ? f.endTime : '', location: f.type === 'event' ? f.location.trim() : '', note: f.note.trim(), remind: f.remind === '' ? null : +f.remind };
     if (f.type === 'task') { out.period = f.period; out.key = f.period === 'day' ? '' : periodKey(f.period, f.date || today()); } else { out.period = null; }
     if (!out.title) return false;
@@ -167,6 +167,14 @@ function formData(f) { var o = {}; Array.prototype.forEach.call(f.elements, func
 
 /* ---------------- actions ---------------- */
 var A = {
+  addPick: function (el) {
+    var d = el.dataset.v || today();
+    openSheet('Add', '<div class="pick"><button type="button" class="pk ev rp" data-a="addOn" data-t="event" data-v="' + d + '">' + ic('cal', 26) + '<b>Event</b><span>Something at a set time, like a meeting or an appointment</span></button>' +
+      '<button type="button" class="pk td rp" data-a="addOn" data-t="task" data-v="' + d + '">' + ic('check', 26) + '<b>To-do</b><span>Something you need to get done</span></button></div>', function () {});
+  },
+  jday: function (el) { var d = addDays(V.jDay || today(), +el.dataset.v); if (d > today()) return; V.jDay = d; rerender(); },
+  jopen: function (el) { V.jDay = el.dataset.v; rerender(); window.scrollTo(0, 0); },
+  jprompt: function () { var d = V.jDay || today(), e = S.journal[d] || {}, cur = PROMPTS.indexOf(promptFor(d)); S.journal[d] = Object.assign({}, e, { prompt: (cur + 1 + Math.floor(Math.random() * (PROMPTS.length - 1))) % PROMPTS.length }); save(); rerender(); },
   close: function () { closeSheet(); },
   flip: function () { V.flip = !V.flip; var el = document.querySelector('.flip'); if (el) el.classList.toggle('on', V.flip); },
   keep: function () { var i = cardOfDay(); var k = S.kept.indexOf(i); if (k >= 0) S.kept.splice(k, 1); else S.kept.push(i); save(); toast(k >= 0 ? 'Removed from your cards' : 'Kept in Me › Cards'); rerender(); },
@@ -189,6 +197,7 @@ var A = {
     var f = el.closest('form'); f.elements.type.value = el.dataset.v;
     f.querySelectorAll('[data-a="itype"]').forEach(function (b) { b.classList.toggle('on', b === el); });
     f.querySelectorAll('[data-show]').forEach(function (d) { d.classList.toggle('hide', d.dataset.show !== el.dataset.v); });
+    var h3 = sheetEl && sheetEl.querySelector('.sh h3'); if (h3 && /^New /.test(h3.textContent)) h3.textContent = el.dataset.v === 'task' ? 'New to-do' : 'New event';
   },
   sheetDel: function () { var fn = sheetEl && sheetEl._onDelete; closeSheet(); if (fn) fn(); },
   paste: function () {
@@ -255,7 +264,7 @@ var A = {
   testPush: function () { api('/test', { sub: S.settings.sub }).then(function (r) { toast(r.ok ? 'Sent. Check your notifications.' : 'Could not send (' + r.status + ')'); }).catch(function (e) { toast(e.message); }); },
   testServer: function () {
     var f = document.querySelector('[data-f="server"]'); S.settings.workerUrl = f.elements.workerUrl.value.trim(); S.settings.token = f.elements.token.value.trim(); save();
-    api('/health').then(function (r) { toast(!r.authed ? 'Wrong app password' : r.ai ? 'Connected, AI ready' : 'Connected, but AI key is missing'); }).catch(function (e) { toast('Can’t reach the server: ' + e.message); });
+    api('/health').then(function (r) { toast(!r.authed ? 'Wrong app password' : 'Connected'); }).catch(function (e) { toast('Can’t reach the server: ' + e.message); });
   },
   'export': function () {
     var blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' }), a = document.createElement('a');
@@ -282,7 +291,20 @@ document.addEventListener('change', function (e) {
     }).catch(function () { toast('That file isn’t an Afaire backup'); });
   }
 });
-document.addEventListener('input', function (e) { if (e.target.dataset.in === 'newText') V.newText = e.target.value; });
+var jTimer = null;
+document.addEventListener('input', function (e) {
+  var d = e.target.dataset.j;
+  if (!d) return;
+  var t = e.target.value, el = document.getElementById('jsaved');
+  if (el) el.textContent = '…';
+  clearTimeout(jTimer);
+  jTimer = setTimeout(function () {
+    S.journal[d] = Object.assign({}, S.journal[d] || {}, { text: t, at: Date.now() });
+    if (!t.trim() && S.journal[d].prompt == null) delete S.journal[d];
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (x) {}
+    if (el) el.textContent = t.trim() ? 'Saved' : '';
+  }, 500);
+});
 document.addEventListener('submit', function (e) {
   var f = e.target, kind = f.dataset.f; if (!kind) return;
   e.preventDefault();
@@ -318,7 +340,7 @@ function resizeImage(file, max) {
 }
 
 /* ---------------- start ---------------- */
-var APP_VERSION = '2.4';
+var APP_VERSION = '3.0';
 if ('serviceWorker' in navigator) {
   var swReg = null, reloaded = false;
   navigator.serviceWorker.register('sw.js').then(function (r) { swReg = r; r.update(); }).catch(function () {});
