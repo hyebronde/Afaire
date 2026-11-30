@@ -273,6 +273,45 @@ var A = {
   wipe: function () { if (!V.wipe) { V.wipe = true; rerender(); return; } localStorage.removeItem(KEY); S = load(); V.wipe = false; toast('All data deleted'); location.hash = '#today'; render(); }
 };
 
+/* drag the wheel to pick a day */
+var wDrag = null, wNoClick = false;
+document.addEventListener('pointerdown', function (e) {
+  var whl = e.target.closest && e.target.closest('.wh .whl');
+  if (!whl) return;
+  var days = whl.querySelector('.days');
+  wDrag = { x0: e.clientX, y0: e.clientY, x: e.clientX, t: performance.now(), v: 0, off: 0, moved: false, cw: days.clientWidth / 7, bs: days.querySelectorAll('button'), ring: whl.querySelector('.ring'), id: e.pointerId, el: whl };
+});
+document.addEventListener('pointermove', function (e) {
+  var d = wDrag;
+  if (!d || e.pointerId !== d.id) return;
+  var dx = e.clientX - d.x0;
+  if (!d.moved) {
+    if (Math.abs(e.clientY - d.y0) > 10 && Math.abs(e.clientY - d.y0) > Math.abs(dx)) { wDrag = null; return; }
+    if (Math.abs(dx) < 6) return;
+    d.moved = true; try { d.el.setPointerCapture(e.pointerId); } catch (x) {}
+  }
+  var now = performance.now(), dt = Math.max(1, now - d.t);
+  d.v = 0.7 * d.v + 0.3 * ((e.clientX - d.x) / dt); d.x = e.clientX; d.t = now;
+  d.off = Math.max(-14, Math.min(14, dx / d.cw));
+  d.bs.forEach(function (b) { b.style.transition = 'none'; var st = b.getAttribute('style').replace(/transform:[^;]*;opacity:[^;]*/, wheelPos(+b.dataset.off + d.off)); b.setAttribute('style', st); });
+  if (d.ring) d.ring.style.transform = 'rotate(' + (d.off * WH_STEP) + 'deg)';
+  e.preventDefault();
+});
+function wEnd(e) {
+  var d = wDrag; wDrag = null;
+  if (!d || !d.moved) return;
+  wNoClick = true; setTimeout(function () { wNoClick = false; }, 60);
+  if (performance.now() - d.t > 80) d.v = 0;
+  var proj = d.off + Math.max(-4, Math.min(4, d.v * 180 / d.cw)), n = -Math.round(proj);
+  V.toneFrom = dayTone(V.calSel);
+  V.calSel = addDays(V.calSel, n); V.calMonth = V.calSel.slice(0, 7);
+  V.spin = d.off + n;
+  if (!V.spin) V.spin = 0.0001;
+  rerender();
+}
+document.addEventListener('pointerup', wEnd);
+document.addEventListener('pointercancel', wEnd);
+document.addEventListener('click', function (e) { if (wNoClick) { e.stopPropagation(); e.preventDefault(); } }, true);
 document.addEventListener('click', function (e) {
   var el = e.target.closest('[data-a]');
   if (!el || el.tagName === 'INPUT') return;
@@ -340,7 +379,7 @@ function resizeImage(file, max) {
 }
 
 /* ---------------- start ---------------- */
-var APP_VERSION = '3.0';
+var APP_VERSION = '3.1';
 if ('serviceWorker' in navigator) {
   var swReg = null, reloaded = false;
   navigator.serviceWorker.register('sw.js').then(function (r) { swReg = r; r.update(); }).catch(function () {});
