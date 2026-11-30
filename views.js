@@ -110,7 +110,8 @@ function viewToday() {
 var WH_STEP = 5.6, WH_R = 520;
 function wheelPos(o) {
   var a = Math.abs(o);
-  return 'transform:rotate(' + (o * WH_STEP).toFixed(3) + 'deg);opacity:' + (a > 3.6 ? 0 : a > 3 ? (1 - (a - 3) / .6).toFixed(3) : 1);
+  var op = a > 3.6 ? 0 : (1 - Math.min(a, 3) * .13) * (a > 3 ? 1 - (a - 3) / .6 : 1);
+  return 'transform:rotate(' + (o * WH_STEP).toFixed(3) + 'deg);opacity:' + op.toFixed(3) + ';filter:blur(' + Math.min(3.5, a * a * .22 + a * .35).toFixed(2) + 'px)';
 }
 function dayTone(d) {
   var n = Math.round((parseYmd(d) - new Date(2026, 0, 1)) / 864e5);
