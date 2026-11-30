@@ -279,6 +279,7 @@ document.addEventListener('pointerdown', function (e) {
   var whl = e.target.closest && e.target.closest('.wh .whl');
   if (!whl) return;
   var days = whl.querySelector('.days');
+  if (!days || days.clientWidth < 70) return;
   wDrag = { x0: e.clientX, y0: e.clientY, x: e.clientX, t: performance.now(), v: 0, off: 0, moved: false, cw: days.clientWidth / 7, bs: days.querySelectorAll('button'), ring: whl.querySelector('.ring'), id: e.pointerId, el: whl };
 });
 document.addEventListener('pointermove', function (e) {
@@ -292,7 +293,7 @@ document.addEventListener('pointermove', function (e) {
   }
   var now = performance.now(), dt = Math.max(1, now - d.t);
   d.v = 0.7 * d.v + 0.3 * ((e.clientX - d.x) / dt); d.x = e.clientX; d.t = now;
-  d.off = Math.max(-14, Math.min(14, dx / d.cw));
+  d.off = Math.max(-7, Math.min(7, dx / d.cw));
   d.bs.forEach(function (b) { b.style.transition = 'none'; var st = b.getAttribute('style').replace(/transform:[^;]*;opacity:[^;]*/, wheelPos(+b.dataset.off + d.off)); b.setAttribute('style', st); });
   if (d.ring) d.ring.style.transform = 'rotate(' + (d.off * WH_STEP) + 'deg)';
   e.preventDefault();
@@ -300,9 +301,10 @@ document.addEventListener('pointermove', function (e) {
 function wEnd(e) {
   var d = wDrag; wDrag = null;
   if (!d || !d.moved) return;
+  if (e.type === 'pointercancel') d.v = 0;
   wNoClick = true; setTimeout(function () { wNoClick = false; }, 60);
   if (performance.now() - d.t > 80) d.v = 0;
-  var proj = d.off + Math.max(-4, Math.min(4, d.v * 180 / d.cw)), n = -Math.round(proj);
+  var proj = d.off + Math.max(-1.5, Math.min(1.5, d.v * 60 / d.cw)), n = -Math.max(-7, Math.min(7, Math.round(proj)));
   V.toneFrom = dayTone(V.calSel);
   V.calSel = addDays(V.calSel, n); V.calMonth = V.calSel.slice(0, 7);
   V.spin = d.off + n;
@@ -379,7 +381,7 @@ function resizeImage(file, max) {
 }
 
 /* ---------------- start ---------------- */
-var APP_VERSION = '3.1';
+var APP_VERSION = '3.2';
 if ('serviceWorker' in navigator) {
   var swReg = null, reloaded = false;
   navigator.serviceWorker.register('sw.js').then(function (r) { swReg = r; r.update(); }).catch(function () {});
