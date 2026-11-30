@@ -377,6 +377,52 @@ button.add{border:0}
 .wh .whl,.wh .whl *{touch-action:pan-y}
 .wh .whl{cursor:grab;user-select:none;-webkit-user-select:none}
 .wh .whl:active{cursor:grabbing}
+/* diary book */
+.bookwrap{display:flex;flex-direction:column;align-items:center;padding:26px 0 120px;perspective:1400px}
+.book{position:relative;width:280px;height:372px;transform-style:preserve-3d}
+.book .pp{position:absolute;border-radius:6px 14px 14px 6px;background:linear-gradient(180deg,#F4F8FB,#DDE8EE);box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.book .p1{inset:-12px 14px 10px 26px;transform:rotate(1.2deg)}
+.book .p2{inset:14px -8px 18px 40px;transform:rotate(-1deg);background:linear-gradient(180deg,#E6F0F5,#C9DCE5)}
+.book .p3{inset:auto 18px -12px 30px;height:60px;background:#D7E6EE}
+.book .tab{position:absolute;right:-12px;top:190px;width:26px;height:120px;border-radius:0 12px 12px 0;background:linear-gradient(90deg,#3D7B88,#5D9AA6);opacity:.9}
+.book .cv{position:absolute;inset:0;border-radius:8px 18px 18px 8px;overflow:hidden;transform-origin:left center;transition:transform .8s cubic-bezier(.6,.05,.3,1),box-shadow .8s;
+ background:radial-gradient(70% 55% at 55% 55%,rgba(6,22,30,.92) 0%,rgba(10,40,52,.75) 55%,rgba(40,95,110,.35) 100%),linear-gradient(160deg,#5FA0AE 0%,#2E6A78 40%,#123744 100%);
+ box-shadow:inset 0 0 0 1px rgba(200,240,250,.35),inset 0 0 40px rgba(150,220,235,.25),0 30px 60px rgba(0,0,0,.55),0 0 80px rgba(80,170,190,.18);backface-visibility:hidden}
+.book .cv::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,rgba(255,255,255,.14),rgba(255,255,255,0) 38%),linear-gradient(0deg,rgba(150,230,245,.25),rgba(150,230,245,0) 30%);pointer-events:none}
+.book .spine{position:absolute;left:0;top:0;bottom:0;width:26px;background:linear-gradient(90deg,rgba(235,250,255,.75),rgba(190,230,240,.35) 40%,rgba(120,180,195,.15) 70%,rgba(255,255,255,.35) 85%,rgba(255,255,255,0));box-shadow:1px 0 0 rgba(255,255,255,.4)}
+.book .clip{position:absolute;left:66px;top:-16px;width:22px;height:66px;filter:drop-shadow(0 2px 2px rgba(0,0,0,.4))}
+.book .binder{position:absolute;right:-30px;top:150px;width:62px;height:42px;filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}
+.book .ct{position:absolute;left:48px;top:120px;display:flex;flex-direction:column;gap:6px;text-align:left;color:#EAF6F9}
+.book .ct b{font-size:17px;font-weight:500;letter-spacing:.14em}
+.book .ct small,.book .cb small{font-size:8.5px;letter-spacing:.2em;font-weight:400;opacity:.85}
+.book .cb{position:absolute;left:48px;right:22px;bottom:28px;display:flex;justify-content:space-between;align-items:flex-end;color:#EAF6F9}
+.book .cb em{font-style:normal;font-size:34px;font-weight:200;letter-spacing:-.01em;color:rgba(225,240,244,.85);text-shadow:0 0 12px rgba(160,230,245,.35)}
+.book.opening .cv{transform:rotateY(-155deg);box-shadow:inset 0 0 0 1px rgba(200,240,250,.35),0 10px 30px rgba(0,0,0,.3)}
+.book.opening{transition:transform .8s;transform:translateX(70px)}
+.book:active .cv{transform:rotateY(-6deg)}
+.bh{margin:24px 0 0;font-size:13px;letter-spacing:.08em;color:var(--muted)}
+.dpage{position:relative;margin-top:6px;padding:18px 18px 14px;border-radius:8px 22px 22px 8px;color:#1E2A30;
+ background:linear-gradient(180deg,#F5F9FB,#E4EEF2);
+ box-shadow:inset 6px 0 0 rgba(95,160,174,.55),0 24px 50px rgba(0,0,0,.4)}
+.dpage.in{animation:pageIn .5s cubic-bezier(.3,1,.4,1)}
+@keyframes pageIn{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+.dpage .jh{color:#4F6670}
+.dpage .jh button{background:rgba(30,60,70,.08);color:#1E2A30}
+.dpage .jq{color:#1E2A30}
+.dpage .jn{color:#2E7B8C}
+.dpage .jt{color:#1E2A30;border-top-color:rgba(40,90,110,.2);line-height:32px;padding:0 4px;min-height:320px;font-size:16px;background:repeating-linear-gradient(180deg,rgba(40,90,110,0) 0 31px,rgba(40,90,110,.18) 31px 32px);background-attachment:local}
+.dpage .jt::placeholder{color:rgba(30,42,48,.35)}
+.dpage .js{color:#6A7F88}
+.jclose{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:48px;margin-top:12px;border-radius:24px;font-size:15px}
+.book{overflow:visible!important;border-radius:0;background:none}
+.book::after{display:none!important}
+/* dark diary paper */
+.dpage{color:#E6F2F5;background:radial-gradient(80% 50% at 50% 0%,rgba(95,160,174,.16),rgba(95,160,174,0) 70%),linear-gradient(180deg,#14262D,#0D1A1F);box-shadow:inset 6px 0 0 rgba(95,160,174,.6),inset 0 0 0 1px rgba(170,225,238,.14),0 24px 50px rgba(0,0,0,.45)}
+.dpage .jh{color:rgba(220,238,243,.7)}
+.dpage .jh button{background:rgba(170,225,238,.1);color:#E6F2F5}
+.dpage .jt{color:#E6F2F5;margin-top:16px;border-top-color:rgba(170,225,238,.18);min-height:440px;background:repeating-linear-gradient(180deg,rgba(170,225,238,0) 0 31px,rgba(170,225,238,.12) 31px 32px);background-attachment:local}
+.dpage .jt::placeholder{color:rgba(220,238,243,.35)}
+.dpage .js{color:rgba(220,238,243,.5)}
 </style>
 </head>
 <body>

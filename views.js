@@ -196,12 +196,25 @@ var PROMPTS = ['What made you smile today?', 'What are you grateful for right no
 function promptFor(d) { var e = (S.journal || {})[d]; if (e && e.prompt != null) return PROMPTS[e.prompt % PROMPTS.length]; var n = Math.round((parseYmd(d) - new Date(2026, 0, 1)) / 864e5); return PROMPTS[((n * 7) % PROMPTS.length + PROMPTS.length) % PROMPTS.length]; }
 function viewJournal() {
   var d = V.jDay || today(), t = today(), e = (S.journal || {})[d] || {}, h = topbar('Journal');
-  h += '<section class="jr"><div class="jh"><button class="rp" data-a="jday" data-v="-1" aria-label="Previous day">' + ic('left', 16) + '</button><span>' + (d === t ? 'Today · ' : '') + fmtLong(d) + '</span><button class="rp" data-a="jday" data-v="1" aria-label="Next day"' + (d >= t ? ' disabled' : '') + '>' + ic('chev', 16) + '</button></div>';
-  h += '<p class="jq">' + esc(promptFor(d)) + '</p><button class="jn rp" data-a="jprompt">Another question</button>';
-  h += '<textarea class="jt" data-j="' + d + '" placeholder="Write as much or as little as you like…" aria-label="Journal entry">' + esc(e.text || '') + '</textarea><div class="js" id="jsaved">' + (e.text ? 'Saved' : '') + '</div></section>';
+  var n = Object.keys(S.journal || {}).filter(function (k) { return (S.journal[k].text || '').trim(); }).length;
+  if (!V.jOpen) {
+    var dd = parseYmd(t);
+    h += '<div class="bookwrap"><button class="book rp" data-a="jbook" aria-label="Open your diary">' +
+      '<i class="pp p3"></i><i class="pp p2"></i><i class="pp p1"></i><i class="tab"></i>' +
+      '<span class="cv"><i class="spine"></i>' +
+      '<svg class="clip" viewBox="0 0 24 70" aria-hidden="true"><path d="M8 66V12a5 5 0 0 1 10 0v46a8 8 0 0 1-16 0V18" fill="none" stroke="#C9CED2" stroke-width="2.2" stroke-linecap="round"/></svg>' +
+      '<svg class="binder" viewBox="0 0 64 44" aria-hidden="true"><rect x="34" y="6" width="28" height="32" rx="3" fill="#15181A"/><rect x="34" y="6" width="28" height="5" rx="2" fill="#2A2F33"/><path d="M36 12C24 10 8 12 4 20s8 12 32 10" fill="none" stroke="#C9CED2" stroke-width="2.2"/><path d="M36 34C22 34 8 30 6 24" fill="none" stroke="#9AA1A6" stroke-width="2"/></svg>' +
+      '<span class="ct"><b>DIARY ' + String(dd.getFullYear()).slice(2) + '</b><small>DAILY JOURNAL</small><small>' + MONTHS[dd.getMonth()].toUpperCase() + ' · ' + dd.getFullYear() + '</small></span>' +
+      '<span class="cb"><small>' + (n ? n + (n === 1 ? ' PAGE WRITTEN' : ' PAGES WRITTEN') : 'WRITE IT DOWN') + '</small><em>afaire</em></span></span></button>' +
+      '<p class="bh">Tap to open</p></div>';
+    return h;
+  }
+  h += '<section class="dpage"><div class="jh"><button class="rp" data-a="jday" data-v="-1" aria-label="Previous day">' + ic('left', 16) + '</button><span>' + (d === t ? 'Today · ' : '') + fmtLong(d) + '</span><button class="rp" data-a="jday" data-v="1" aria-label="Next day"' + (d >= t ? ' disabled' : '') + '>' + ic('chev', 16) + '</button></div>';
+  h += '<textarea class="jt" data-j="' + d + '" placeholder="Dear diary…" aria-label="Diary entry">' + esc(e.text || '') + '</textarea><div class="js" id="jsaved">' + (e.text ? 'Saved' : '') + '</div></section>';
+  h += '<button class="jclose glass rp" data-a="jclose">' + ic('book', 18) + 'Close diary</button>';
   var past = Object.keys(S.journal || {}).filter(function (k) { return k !== d && (S.journal[k].text || '').trim(); }).sort().reverse();
   if (past.length) {
-    h += '<div class="label mt16"><span>Past entries</span><span>' + past.length + '</span></div><div class="glass list">';
+    h += '<div class="label mt16"><span>Past pages</span><span>' + past.length + '</span></div><div class="glass list">';
     past.slice(0, 60).forEach(function (k) { var x = S.journal[k].text.trim(); h += '<button class="row rp" data-a="jopen" data-v="' + k + '" style="min-height:58px"><span class="b"><span class="t1">' + fmtLong(k) + '</span><span class="t2" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">' + esc(x.split('\n')[0]) + '</span></span>' + ic('chev', 16) + '</button>'; });
     h += '</div>';
   }

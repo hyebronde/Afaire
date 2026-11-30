@@ -167,6 +167,13 @@ function formData(f) { var o = {}; Array.prototype.forEach.call(f.elements, func
 
 /* ---------------- actions ---------------- */
 var A = {
+  jbook: function (el) {
+    if (el.classList.contains('opening')) return;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { V.jOpen = true; V.jDay = today(); rerender(); return; }
+    el.classList.add('opening');
+    setTimeout(function () { V.jOpen = true; V.jDay = today(); rerender(); window.scrollTo(0, 0); var pg = app.querySelector('.dpage'); if (pg) pg.classList.add('in'); }, 820);
+  },
+  jclose: function () { V.jOpen = false; rerender(); window.scrollTo(0, 0); },
   addPick: function (el) {
     var d = el.dataset.v || today();
     openSheet('Add', '<div class="pick"><button type="button" class="pk ev rp" data-a="addOn" data-t="event" data-v="' + d + '">' + ic('cal', 26) + '<b>Event</b><span>Something at a set time, like a meeting or an appointment</span></button>' +
@@ -381,7 +388,7 @@ function resizeImage(file, max) {
 }
 
 /* ---------------- start ---------------- */
-var APP_VERSION = '3.2';
+var APP_VERSION = '3.3';
 if ('serviceWorker' in navigator) {
   var swReg = null, reloaded = false;
   navigator.serviceWorker.register('sw.js').then(function (r) { swReg = r; r.update(); }).catch(function () {});
