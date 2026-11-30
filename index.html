@@ -442,6 +442,34 @@ button.add{border:0}
 .dpage>*{transition:opacity .45s .3s}
 .dpage.leave{transition:transform .38s cubic-bezier(.4,0,1,1),opacity .38s;transform:scale(.94);opacity:0}
 .dpage.in{animation:none}
+/* ===== iPhone Duo / wide layouts ===== */
+.duo{display:block}
+/* side rail: Duo outer display (wide + short) and any landscape */
+@media (min-aspect-ratio: 60/100) and (max-height: 780px){
+  .nav{left:auto;top:0;bottom:0;right:calc(env(safe-area-inset-right) + 12px);flex-direction:column;justify-content:center;gap:10px}
+  .nav button.add{width:56px;height:76px;border-radius:28px}
+  #app{padding-right:calc(env(safe-area-inset-right) + 88px);padding-bottom:calc(env(safe-area-inset-bottom) + 28px);max-width:none;margin:0}
+  body::before{content:"";position:fixed;top:0;bottom:0;right:0;width:calc(env(safe-area-inset-right) + 80px);background:linear-gradient(90deg,rgba(30,22,18,0),rgba(30,22,18,.35));pointer-events:none;z-index:19}
+}
+/* two panes: Duo inner display */
+@media (min-width: 760px){
+  #app{max-width:none}
+  .duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:48px;align-items:start}
+  .duo>.pb>:first-child{margin-top:6px}
+  .duo>.pb .pbt{margin-top:6px}
+  .duo.rev>.pa{order:2}
+  .duo.rev>.pb{order:1}
+  .duo .wh{margin-top:6px}
+  .dpage .jt{min-height:calc(100dvh - 220px)}
+  .bookwrap{padding-top:40px}
+}
+/* inner display in landscape with side rail: centre the gutter on the hinge */
+@media (min-width: 760px) and (min-aspect-ratio: 60/100) and (max-height: 780px){
+  #app{padding-left:calc(env(safe-area-inset-left) + 28px)}
+  .duo{grid-template-columns:calc(50vw - 28px - 24px) minmax(0,1fr)}
+  .stats{grid-template-columns:1fr}
+  .st{flex-direction:row;align-items:baseline;justify-content:space-between}
+}
 </style>
 </head>
 <body>

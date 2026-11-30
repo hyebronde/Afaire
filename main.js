@@ -361,6 +361,8 @@ document.addEventListener('change', function (e) {
     }).catch(function () { toast('That file isn’t an Afaire backup'); });
   }
 });
+var lastW = innerWidth > 760 ? 2 : 1;
+window.addEventListener('resize', function () { var w = innerWidth > 760 ? 2 : 1; if (w !== lastW) { lastW = w; render.keep = true; render(); } });
 var jTimer = null;
 document.addEventListener('input', function (e) {
   var d = e.target.dataset.j;
@@ -410,7 +412,7 @@ function resizeImage(file, max) {
 }
 
 /* ---------------- start ---------------- */
-var APP_VERSION = '3.5';
+var APP_VERSION = '3.6';
 if ('serviceWorker' in navigator) {
   var swReg = null, reloaded = false;
   navigator.serviceWorker.register('sw.js').then(function (r) { swReg = r; r.update(); }).catch(function () {});

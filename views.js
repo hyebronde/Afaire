@@ -77,7 +77,7 @@ function taskRows(tasks) {
 function viewToday() {
   var t = today(), sel = V.calSel, sd = parseYmd(sel), mode = 'w', dn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   var has = function (d) { return itemsOn(d).length > 0; };
-  var h = '<section class="wh" aria-label="Calendar" style="' + toneStyle(dayTone(sel)) + '">';
+  var h = '<div class="duo"><div class="pa"><section class="wh" aria-label="Calendar" style="' + toneStyle(dayTone(sel)) + '">';
   h += '<div class="hd"><span class="rl">' + (sel === t ? 'Today' : relDay(sel)) + ' · ' + sd.getFullYear() + '</span>' + (sel !== t ? '<button class="tb rp" data-a="toToday">Back to today</button>' : '') + '<button class="ib rp" data-a="toToday" aria-label="Go to today">' + ic('cal', 20) + '</button></div>';
   if (mode === 'w') {
     h += '<div class="big"><span>' + MONTHS[sd.getMonth()] + '</span><span>' + sd.getDate() + '</span></div>';
@@ -100,12 +100,13 @@ function viewToday() {
     h += '</div>';
   }
   h += '<div class="ft"><div class="nv"><button class="rp" data-a="shift" data-v="-1" aria-label="' + (mode === 'w' ? 'Previous week' : 'Previous month') + '">' + ic('left', 18) + '</button><button class="rp" data-a="shift" data-v="1" aria-label="' + (mode === 'w' ? 'Next week' : 'Next month') + '">' + ic('chev', 18) + '</button></div>' +
-    '<button class="ne rp" data-a="addOn" data-v="' + sel + '">' + ic('plus', 18, 'stroke-width:2') + 'New event</button></div></section>';
+    '<button class="ne rp" data-a="addOn" data-v="' + sel + '">' + ic('plus', 18, 'stroke-width:2') + 'New event</button></div></section>'
+  h += '</div><div class="pb">';
   var list = itemsOn(sel), tasks = list.filter(function (x) { return x.type === 'task'; }), evs = list.filter(function (x) { return x.type !== 'task'; });
   var left = tasks.filter(function (x) { return !x.done; }).length;
   h += '<div class="tl sch"><div class="th"><span class="hh">' + ic('cal', 17) + 'Events</span><span class="tr"><small>' + (evs.length ? evs.length + (evs.length === 1 ? ' event' : ' events') : '') + '</small><button class="pl rp" data-a="addOn" data-t="event" data-v="' + sel + '" aria-label="Add event">' + ic('plus', 16, 'stroke-width:2.2') + '</button></span></div>' + (evs.length ? evRows(evs) : '<div class="row empty" style="min-height:0">No events</div>') + '</div>';
   h += '<div class="tl todo"><div class="th"><span class="hh">' + ic('check', 17) + 'To-do</span><span class="tr"><small>' + (tasks.length ? left + ' left' : '') + '</small><button class="pl rp" data-a="addOn" data-t="task" data-v="' + sel + '" aria-label="Add to-do">' + ic('plus', 16, 'stroke-width:2.2') + '</button></span></div>' + (tasks.length ? taskRows(tasks) : '<div class="row empty" style="min-height:0">Nothing to do</div>') + '</div>';
-  return h;
+  return h + '</div></div>';
 }
 var WH_STEP = 5.6, WH_R = 520;
 function wheelPos(o) {
@@ -122,9 +123,10 @@ function viewPlan() {
   var p = V.planTab, key = periodKey(p), list = tasksFor(p, key), t = today();
   var titles = { day: fmtLong(t), week: fmtMD(mondayOf(t)) + ' – ' + fmtMD(addDays(mondayOf(t), 6)), month: MONTHS[+t.slice(5, 7) - 1], year: t.slice(0, 4) };
   var ph = { day: 'Add a task for today', week: 'Add a task for this week', month: 'Add a task for this month', year: 'Add a goal for this year' };
-  var h = '';
+  var h = '<div class="duo"><div class="pa">';
   h += planMonth();
-  h += '<div class="label mt16" style="font-size:17px;color:var(--ink)"><span class="hh">' + ic('check', 17) + 'To-do list</span></div>';
+  h += '</div><div class="pb">';
+  h += '<div class="label mt16 pbt" style="font-size:17px;color:var(--ink)"><span class="hh">' + ic('check', 17) + 'To-do list</span></div>';
   h += '<div class="seg glass">' + ['day', 'week', 'month', 'year'].map(function (k) { return '<button class="rp' + (k === p ? ' on' : '') + '" data-a="tab" data-v="' + k + '" aria-pressed="' + (k === p) + '">' + k.charAt(0).toUpperCase() + k.slice(1) + '</button>'; }).join('') + '</div>';
   h += '<form class="quick glass mt" data-f="quick"><label class="sr" for="qt">New task</label><input id="qt" name="t" placeholder="' + ph[p] + '" autocomplete="off" enterkeyhint="done"><button class="circle dark rp" style="width:44px;height:44px" aria-label="Add task">' + ic('plus', 20, 'stroke-width:2') + '</button></form>';
   var left = list.filter(function (x) { return !x.done; }).length;
@@ -135,7 +137,7 @@ function viewPlan() {
     var sub = [x.time, x.date && x.date < t && !x.done ? 'From ' + relDay(x.date) : '', x.note].filter(Boolean).join(' · ');
     h += '<div class="row' + (x.done ? ' done' : '') + '"><button class="rp" data-a="toggle" data-id="' + x.id + '" aria-pressed="' + !!x.done + '" aria-label="Done">' + ck(x.done) + '</button><button class="b" data-a="edit" data-id="' + x.id + '"><span class="t1">' + esc(x.title) + '</span>' + (sub ? '<span class="t2">' + esc(sub) + '</span>' : '') + '</button></div>';
   });
-  return h + '</div>';
+  return h + '</div></div></div>';
 }
 
 var MONTH_TONES = [['#1E2F6B', '#2A2050', '#7FA0E0', '#A7C0EA'], ['#6B2440', '#4A1A35', '#E08AA8', '#D9A0C0'], ['#23432F', '#1A3326', '#9CC3AE', '#C2D9A8'], ['#7A3A3A', '#5A2B3A', '#F0A890', '#F2C2C8'],
@@ -182,9 +184,9 @@ function viewMe() {
   var h = topbar('Me', null, '<a class="circle glass rp" href="#settings" aria-label="Settings">' + ic('gear', 20) + '</a>');
   var wk = addDays(today(), -6), done = S.items.filter(function (x) { return x.type === 'task' && x.done; }).length, open = S.items.filter(function (x) { return x.type === 'task' && !x.done; }).length;
   var jn = Object.keys(S.journal || {}).filter(function (k) { return (S.journal[k].text || '').trim(); }).length;
-  h += '<div class="stats"><div class="glass st"><b>' + open + '</b><span>Tasks to do</span></div><div class="glass st"><b>' + done + '</b><span>Tasks done</span></div><div class="glass st"><b>' + jn + '</b><span>Journal days</span></div></div>';
+  h += '<div class="duo"><div class="pa"><div class="stats"><div class="glass st"><b>' + open + '</b><span>Tasks to do</span></div><div class="glass st"><b>' + done + '</b><span>Tasks done</span></div><div class="glass st"><b>' + jn + '</b><span>Journal days</span></div></div></div><div class="pb">';
   function mrow(href, icon, label, val) { return '<a class="row rp" href="#' + href + '" style="min-height:52px">' + ic(icon, 20) + '<span class="b" style="font-size:15.5px">' + label + '</span><span class="sub" style="margin:0">' + val + '</span>' + ic('chev', 16) + '</a>'; }
-  h += '<div class="glass list mt16">' + mrow('journal', 'book', 'Journal', jn ? jn + (jn === 1 ? ' day' : ' days') : '') + mrow('settings', 'bell', 'Reminders', S.settings.push ? 'On' : 'Off') + mrow('settings', 'gear', 'Settings', '') + '</div>';
+  h += '<div class="glass list mt16">' + mrow('journal', 'book', 'Journal', jn ? jn + (jn === 1 ? ' day' : ' days') : '') + mrow('settings', 'bell', 'Reminders', S.settings.push ? 'On' : 'Off') + mrow('settings', 'gear', 'Settings', '') + '</div></div></div>';
   return h;
 }
 
@@ -210,16 +212,16 @@ function viewJournal() {
       '<p class="bh">Tap to open</p></div>';
     return h;
   }
-  h += '<section class="dpage"><div class="jh"><button class="rp" data-a="jday" data-v="-1" aria-label="Previous day">' + ic('left', 16) + '</button><span>' + (d === t ? 'Today · ' : '') + fmtLong(d) + '</span><button class="rp" data-a="jday" data-v="1" aria-label="Next day"' + (d >= t ? ' disabled' : '') + '>' + ic('chev', 16) + '</button></div>';
+  h += '<div class="duo rev"><div class="pa"><section class="dpage"><div class="jh"><button class="rp" data-a="jday" data-v="-1" aria-label="Previous day">' + ic('left', 16) + '</button><span>' + (d === t ? 'Today · ' : '') + fmtLong(d) + '</span><button class="rp" data-a="jday" data-v="1" aria-label="Next day"' + (d >= t ? ' disabled' : '') + '>' + ic('chev', 16) + '</button></div>';
   h += '<textarea class="jt" data-j="' + d + '" placeholder="Dear diary…" aria-label="Diary entry">' + esc(e.text || '') + '</textarea><div class="js" id="jsaved">' + (e.text ? 'Saved' : '') + '</div></section>';
-  h += '<button class="jclose glass rp" data-a="jclose">' + ic('book', 18) + 'Close diary</button>';
+  h += '</div><div class="pb"><button class="jclose glass rp" data-a="jclose">' + ic('book', 18) + 'Close diary</button>';
   var past = Object.keys(S.journal || {}).filter(function (k) { return k !== d && (S.journal[k].text || '').trim(); }).sort().reverse();
   if (past.length) {
     h += '<div class="label mt16"><span>Past pages</span><span>' + past.length + '</span></div><div class="glass list">';
     past.slice(0, 60).forEach(function (k) { var x = S.journal[k].text.trim(); h += '<button class="row rp" data-a="jopen" data-v="' + k + '" style="min-height:58px"><span class="b"><span class="t1">' + fmtLong(k) + '</span><span class="t2" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">' + esc(x.split('\n')[0]) + '</span></span>' + ic('chev', 16) + '</button>'; });
     h += '</div>';
   }
-  return h;
+  return h + '</div></div>';
 }
 
 /* ---------------- Settings ---------------- */
