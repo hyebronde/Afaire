@@ -423,6 +423,25 @@ button.add{border:0}
 .dpage .jt{color:#E6F2F5;margin-top:16px;border-top-color:rgba(170,225,238,.18);min-height:440px;background:repeating-linear-gradient(180deg,rgba(170,225,238,0) 0 31px,rgba(170,225,238,.12) 31px 32px);background-attachment:local}
 .dpage .jt::placeholder{color:rgba(220,238,243,.35)}
 .dpage .js{color:rgba(220,238,243,.5)}
+/* diary book v2: real 3D lid */
+.book{transform-style:preserve-3d;-webkit-transform-style:preserve-3d}
+.book.opening{transform:none!important}
+.book .under{position:absolute;inset:0;border-radius:8px 18px 18px 8px;background:repeating-linear-gradient(180deg,rgba(170,225,238,0) 0 23px,rgba(170,225,238,.12) 23px 24px) 0 70px/100% 100% no-repeat,radial-gradient(80% 50% at 50% 0%,rgba(95,160,174,.16),rgba(95,160,174,0) 70%),linear-gradient(180deg,#14262D,#0D1A1F);box-shadow:inset 6px 0 0 rgba(95,160,174,.6),inset 0 0 0 1px rgba(170,225,238,.14)}
+.book .lid{position:absolute;inset:0;transform-origin:left center;transform-style:preserve-3d;-webkit-transform-style:preserve-3d;transition:transform 1.35s cubic-bezier(.6,0,.25,1);will-change:transform;z-index:2}
+.book .lid .cv{transition:none;transform:translateZ(.5px)}
+.book .lid .cin{position:absolute;inset:0;border-radius:18px 8px 8px 18px;transform:rotateY(180deg) translateZ(.5px);backface-visibility:hidden;-webkit-backface-visibility:hidden;background:linear-gradient(200deg,#3E7F8D,#1B4652 55%,#0F2C35);box-shadow:inset 0 0 0 1px rgba(200,240,250,.25),inset -10px 0 24px rgba(0,0,0,.35)}
+.book .cv{-webkit-backface-visibility:hidden}
+.book.opening .lid,.book .lid.opened{transform:perspective(1400px) rotateY(-172deg)}
+.book.opening .cv{transform:translateZ(.5px)!important}
+.book.opening .pp,.book.opening .tab,.book.opening .binder{transition:opacity .4s .3s;opacity:0}
+.book:active .cv{transform:translateZ(.5px)}
+.book:active .lid{transform:perspective(1400px) rotateY(-8deg);transition-duration:.25s}
+.book.opening:active .lid{transform:perspective(1400px) rotateY(-172deg)}
+.dpage.morph{border-radius:8px 18px 18px 8px}
+.dpage.morph>*{opacity:0;transition:none}
+.dpage>*{transition:opacity .45s .3s}
+.dpage.leave{transition:transform .38s cubic-bezier(.4,0,1,1),opacity .38s;transform:scale(.94);opacity:0}
+.dpage.in{animation:none}
 </style>
 </head>
 <body>

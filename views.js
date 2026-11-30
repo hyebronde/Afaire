@@ -200,12 +200,12 @@ function viewJournal() {
   if (!V.jOpen) {
     var dd = parseYmd(t);
     h += '<div class="bookwrap"><button class="book rp" data-a="jbook" aria-label="Open your diary">' +
-      '<i class="pp p3"></i><i class="pp p2"></i><i class="pp p1"></i><i class="tab"></i>' +
-      '<span class="cv"><i class="spine"></i>' +
+      '<i class="pp p3"></i><i class="pp p2"></i><i class="tab"></i><i class="under"></i>' +
+      '<span class="lid' + (V.jClosing ? ' opened' : '') + '"><span class="cin"></span><span class="cv"><i class="spine"></i>' +
       '<svg class="clip" viewBox="0 0 24 70" aria-hidden="true"><path d="M8 66V12a5 5 0 0 1 10 0v46a8 8 0 0 1-16 0V18" fill="none" stroke="#C9CED2" stroke-width="2.2" stroke-linecap="round"/></svg>' +
       '<svg class="binder" viewBox="0 0 64 44" aria-hidden="true"><rect x="34" y="6" width="28" height="32" rx="3" fill="#15181A"/><rect x="34" y="6" width="28" height="5" rx="2" fill="#2A2F33"/><path d="M36 12C24 10 8 12 4 20s8 12 32 10" fill="none" stroke="#C9CED2" stroke-width="2.2"/><path d="M36 34C22 34 8 30 6 24" fill="none" stroke="#9AA1A6" stroke-width="2"/></svg>' +
       '<span class="ct"><b>DIARY ' + String(dd.getFullYear()).slice(2) + '</b><small>DAILY JOURNAL</small><small>' + MONTHS[dd.getMonth()].toUpperCase() + ' · ' + dd.getFullYear() + '</small></span>' +
-      '<span class="cb"><small>' + (n ? n + (n === 1 ? ' PAGE WRITTEN' : ' PAGES WRITTEN') : 'WRITE IT DOWN') + '</small><em>afaire</em></span></span></button>' +
+      '<span class="cb"><small>' + (n ? n + (n === 1 ? ' PAGE WRITTEN' : ' PAGES WRITTEN') : 'WRITE IT DOWN') + '</small><em>afaire</em></span></span></span></button>' +
       '<p class="bh">Tap to open</p></div>';
     return h;
   }

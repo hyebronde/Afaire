@@ -169,11 +169,33 @@ function formData(f) { var o = {}; Array.prototype.forEach.call(f.elements, func
 var A = {
   jbook: function (el) {
     if (el.classList.contains('opening')) return;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { V.jOpen = true; V.jDay = today(); rerender(); return; }
+    var calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (calm) { V.jOpen = true; V.jDay = today(); rerender(); return; }
     el.classList.add('opening');
-    setTimeout(function () { V.jOpen = true; V.jDay = today(); rerender(); window.scrollTo(0, 0); var pg = app.querySelector('.dpage'); if (pg) pg.classList.add('in'); }, 820);
+    var r0 = el.querySelector('.under').getBoundingClientRect();
+    setTimeout(function () {
+      V.jOpen = true; V.jDay = today(); rerender(); window.scrollTo(0, 0);
+      var pg = app.querySelector('.dpage'); if (!pg) return;
+      var r1 = pg.getBoundingClientRect();
+      pg.style.transformOrigin = '0 0'; pg.style.transition = 'none';
+      pg.style.transform = 'translate(' + (r0.left - r1.left) + 'px,' + (r0.top - r1.top) + 'px) scale(' + (r0.width / r1.width) + ',' + (r0.height / r1.height) + ')';
+      pg.classList.add('morph');
+      void pg.offsetWidth;
+      pg.style.transition = 'transform .8s cubic-bezier(.5,0,.15,1), border-radius .8s';
+      pg.style.transform = 'none';
+      setTimeout(function () { pg.classList.remove('morph'); pg.style.transition = ''; pg.style.transform = ''; }, 850);
+    }, 1100);
   },
-  jclose: function () { V.jOpen = false; rerender(); window.scrollTo(0, 0); },
+  jclose: function () {
+    var pg = app.querySelector('.dpage'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    function show() {
+      V.jOpen = false; V.jClosing = !calm; rerender(); window.scrollTo(0, 0); V.jClosing = false;
+      var lid = app.querySelector('.book .lid'); if (!lid) return;
+      void lid.offsetWidth; requestAnimationFrame(function () { lid.classList.remove('opened'); });
+    }
+    if (!pg || calm) return show();
+    pg.classList.add('leave'); setTimeout(show, 380);
+  },
   addPick: function (el) {
     var d = el.dataset.v || today();
     openSheet('Add', '<div class="pick"><button type="button" class="pk ev rp" data-a="addOn" data-t="event" data-v="' + d + '">' + ic('cal', 26) + '<b>Event</b><span>Something at a set time, like a meeting or an appointment</span></button>' +
@@ -388,7 +410,7 @@ function resizeImage(file, max) {
 }
 
 /* ---------------- start ---------------- */
-var APP_VERSION = '3.3';
+var APP_VERSION = '3.4';
 if ('serviceWorker' in navigator) {
   var swReg = null, reloaded = false;
   navigator.serviceWorker.register('sw.js').then(function (r) { swReg = r; r.update(); }).catch(function () {});
