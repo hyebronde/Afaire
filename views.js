@@ -236,6 +236,7 @@ function viewMoney() {
   var h = topbar('Money', null, '<a class="circle glass rp" href="#settings" aria-label="Settings">' + ic('gear', 20) + '</a>');
   h += '<div class="duo"><div class="pa"><section class="mtot"><small>Total balance</small><b>' + baht(total) + '</b><div class="mio"><span>' + ic('plus', 13, 'stroke-width:2.4') + 'In this month <em>' + baht(inM) + '</em></span><span>' + ic('minus', 13, 'stroke-width:2.4') + 'Out this month <em>' + baht(outM) + '</em></span></div>' +
     '<div class="mact"><button class="rp" data-a="mIncome">' + ic('plus', 18, 'stroke-width:2.2') + 'Income</button><button class="rp" data-a="mSpend">' + ic('minus', 18, 'stroke-width:2.2') + 'Spend</button><button class="rp" data-a="mMove">' + ic('swap', 18) + 'Move</button></div></section>';
+  h += weekSpend();
   var pct = M.cats.reduce(function (s, c) { return s + (+c.pct || 0); }, 0);
   h += '<div class="label mt16"><span>Categories</span><span>' + (M.cats.length ? pct + '% of income split' : '') + '</span></div>';
   if (!M.cats.length) h += '<div class="glass" style="padding:22px 20px;text-align:center"><p style="margin:0 0 6px;font-size:17px">Set up your categories</p><p class="sub" style="margin:0 0 14px">Make a pot for each thing you save or spend on, like Bills, Savings or Fun, and choose how much of each income goes in.</p><button class="pill dark rp" data-a="mCat">' + ic('plus', 18, 'stroke-width:2.2') + 'Add a category</button></div>';
@@ -255,6 +256,32 @@ function viewMoney() {
     h += '<button class="row rp" data-a="mTx" data-id="' + x.id + '" style="min-height:56px"><i class="mdot" style="background:' + (x.type === 'out' ? catColor(x.cat) : x.type === 'in' ? '#C8F27A' : '#9A918A') + '"></i><span class="b"><span class="t1">' + esc(title) + '</span><span class="t2">' + fmtShort(x.date) + ' · ' + esc(sub) + '</span></span><span class="mamt ' + x.type + '">' + (x.type === 'in' ? '+' : x.type === 'out' ? '−' : '') + baht(x.amt) + '</span></button>';
   });
   return h + '</div></div></div>';
+}
+
+function weekSpend() {
+  var per = V.mPer || 'week', t = today(), off = V.mOff || 0, start, end, label;
+  if (per === 'week') { start = addDays(mondayOf(t), off * 7); end = addDays(start, 6); label = off === 0 ? 'This week' : off === -1 ? 'Last week' : fmtMD(start) + ' – ' + fmtMD(end); }
+  else { var d = new Date(+t.slice(0, 4), +t.slice(5, 7) - 1 + off, 1); start = ymd(d); end = ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)); label = off === 0 ? 'This month' : MONTHS[d.getMonth()] + ' ' + d.getFullYear(); }
+  var outs = S.money.tx.filter(function (x) { return x.type === 'out' && x.date >= start && x.date <= end; }).sort(function (a, b) { return a.date === b.date ? a.at - b.at : a.date > b.date ? 1 : -1; });
+  var ins = S.money.tx.filter(function (x) { return x.type === 'in' && x.date >= start && x.date <= end; }).reduce(function (s, x) { return s + x.amt; }, 0);
+  var tot = outs.reduce(function (s, x) { return s + x.amt; }, 0), byCat = {};
+  outs.forEach(function (x) { byCat[x.cat] = (byCat[x.cat] || 0) + x.amt; });
+  var h = '<section class="wsp mt16"><div class="wsh"><div><small>Expenses</small><button class="wst rp" data-a="mPer">' + (per === 'week' ? 'Week' : 'Month') + '<span>' + ic('chev', 16, 'transform:rotate(90deg)') + '</span></button></div>' +
+    '<div class="wsn"><button class="rp" data-a="mOff" data-v="-1" aria-label="Previous">' + ic('left', 16) + '</button><button class="rp" data-a="mOff" data-v="1" aria-label="Next"' + (off >= 0 ? ' disabled' : '') + '>' + ic('chev', 16) + '</button></div></div>';
+  h += '<div class="wss"><span>' + label + '</span><b>−' + baht(tot) + '</b></div>';
+  if (tot) h += '<div class="wbar">' + Object.keys(byCat).map(function (k) { return '<i style="flex:' + byCat[k] + ';background:' + catColor(k) + '" title="' + esc(catName(k)) + '"></i>'; }).join('') + '</div>' +
+    '<div class="wleg">' + Object.keys(byCat).sort(function (a, b) { return byCat[b] - byCat[a]; }).map(function (k) { return '<span><i style="background:' + catColor(k) + '"></i>' + esc(catName(k)) + ' ' + Math.round(byCat[k] / tot * 100) + '%</span>'; }).join('') + '</div>';
+  if (ins) h += '<div class="wsi">In ' + baht(ins) + ' · Left ' + baht(ins - tot) + '</div>';
+  if (!outs.length) h += '<div class="wse">No spending ' + (per === 'week' ? 'this week' : 'this month') + '</div>';
+  else {
+    h += '<div class="stack">';
+    outs.forEach(function (x, i) {
+      var d = parseYmd(x.date);
+      h += '<button class="sc rp" data-a="mTx" data-id="' + x.id + '" style="--c:' + catColor(x.cat) + ';z-index:' + (i + 1) + '"><span class="sct"><span>' + esc(catName(x.cat)) + '</span><span>' + (per === 'week' ? ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()] : fmtShort(x.date)) + '</span></span><span class="scb"><span>' + esc(x.note || 'Spent') + '</span><span>−' + baht(x.amt) + '</span></span></button>';
+    });
+    h += '</div>';
+  }
+  return h + '</section>';
 }
 
 /* ---------------- Settings ---------------- */

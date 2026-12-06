@@ -230,6 +230,8 @@ function formData(f) { var o = {}; Array.prototype.forEach.call(f.elements, func
 /* ---------------- actions ---------------- */
 var A = {
   mIncome: function () { incomeSheet(); },
+  mPer: function () { V.mPer = (V.mPer || 'week') === 'week' ? 'month' : 'week'; V.mOff = 0; rerender(); },
+  mOff: function (el) { var n = (V.mOff || 0) + +el.dataset.v; if (n > 0) return; V.mOff = n; rerender(); },
   mSpend: function () { spendSheet(); },
   mMove: function () { moveSheet(); },
   mCat: function (el) { var c = el.dataset.id && S.money.cats.filter(function (x) { return x.id === el.dataset.id; })[0]; catSheet(c); },
@@ -484,7 +486,7 @@ function resizeImage(file, max) {
 }
 
 /* ---------------- start ---------------- */
-var APP_VERSION = '3.7';
+var APP_VERSION = '3.8';
 if ('serviceWorker' in navigator) {
   var swReg = null, reloaded = false;
   navigator.serviceWorker.register('sw.js').then(function (r) { swReg = r; r.update(); }).catch(function () {});
