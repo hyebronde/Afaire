@@ -234,25 +234,24 @@ function viewMoney() {
   var inM = 0, outM = 0;
   M.tx.forEach(function (x) { if (x.date.slice(0, 7) !== mk) return; if (x.type === 'in') inM += x.amt; if (x.type === 'out') outM += x.amt; });
   var h = topbar('Money', null, '<a class="circle glass rp" href="#settings" aria-label="Settings">' + ic('gear', 20) + '</a>');
-  h += '<div class="duo"><div class="pa"><section class="mtot"><small>Total balance</small><b>' + baht(total) + '</b><div class="mio"><span>' + ic('plus', 13, 'stroke-width:2.4') + 'In this month <em>' + baht(inM) + '</em></span><span>' + ic('minus', 13, 'stroke-width:2.4') + 'Out this month <em>' + baht(outM) + '</em></span></div>' +
-    '<div class="mact"><button class="rp" data-a="mIncome">' + ic('plus', 18, 'stroke-width:2.2') + 'Income</button><button class="rp" data-a="mSpend">' + ic('minus', 18, 'stroke-width:2.2') + 'Spend</button><button class="rp" data-a="mMove">' + ic('swap', 18) + 'Move</button></div></section>';
+  var have = bal._un || 0, inCats = total - have;
+  h += '<div class="duo"><div class="pa"><section class="mtot"><small>Money I have</small><b class="' + (have < 0 ? 'neg' : '') + '">' + baht(have) + '</b><div class="mio"><span>In categories <em>' + baht(inCats) + '</em></span><span>Total <em>' + baht(total) + '</em></span></div>' +
+    '<div class="mact four"><button class="rp" data-a="mIncome">' + ic('plus', 17, 'stroke-width:2.2') + 'Income</button><button class="rp" data-a="mFill">' + ic('wallet', 17) + 'Put in</button><button class="rp" data-a="mSpend">' + ic('minus', 17, 'stroke-width:2.2') + 'Spend</button><button class="rp" data-a="mMove">' + ic('swap', 17) + 'Move</button></div></section>';
   h += weekSpend();
-  var pct = M.cats.reduce(function (s, c) { return s + (+c.pct || 0); }, 0);
-  h += '<div class="label mt16"><span>Categories</span><span>' + (M.cats.length ? pct + '% of income split' : '') + '</span></div>';
-  if (!M.cats.length) h += '<div class="glass" style="padding:22px 20px;text-align:center"><p style="margin:0 0 6px;font-size:17px">Set up your categories</p><p class="sub" style="margin:0 0 14px">Make a pot for each thing you save or spend on, like Bills, Savings or Fun, and choose how much of each income goes in.</p><button class="pill dark rp" data-a="mCat">' + ic('plus', 18, 'stroke-width:2.2') + 'Add a category</button></div>';
+  h += '<div class="label mt16"><span>Categories</span><span>' + (M.cats.length ? baht(inCats) : '') + '</span></div>';
+  if (!M.cats.length) h += '<div class="glass" style="padding:22px 20px;text-align:center"><p style="margin:0 0 6px;font-size:17px">Set up your categories</p><p class="sub" style="margin:0 0 14px">Make a pot for each thing you save or spend on, like Bills, Savings or Fun. Then put money in from what you have.</p><button class="pill dark rp" data-a="mCat">' + ic('plus', 18, 'stroke-width:2.2') + 'Add a category</button></div>';
   M.cats.forEach(function (c) {
     var b = bal[c.id] || 0, g = +c.goal || 0, p = g ? Math.max(0, Math.min(100, b / g * 100)) : 0;
-    h += '<button class="mcat rp" data-a="mCat" data-id="' + c.id + '" style="--g:' + c.color + '"><span class="mct"><span>' + esc(c.name) + '</span><span class="mpc">' + (+c.pct || 0) + '%</span></span><b class="' + (b < 0 ? 'neg' : '') + '">' + baht(b) + '</b>' +
-      (g ? '<span class="bar"><i style="width:' + p + '%"></i></span><span class="mgl">' + Math.round(p) + '% of ' + baht(g) + ' goal</span>' : '') + '</button>';
+    h += '<div class="mcat" style="--g:' + c.color + '"><button class="mcx rp" data-a="mCat" data-id="' + c.id + '" aria-label="Edit ' + esc(c.name) + '"></button><span class="mct"><span>' + esc(c.name) + '</span><button class="mput rp" data-a="mFill" data-id="' + c.id + '">' + ic('plus', 13, 'stroke-width:2.4') + 'Put in</button></span><b class="' + (b < 0 ? 'neg' : '') + '">' + baht(b) + '</b>' +
+      (g ? '<span class="bar"><i style="width:' + p + '%"></i></span><span class="mgl">' + Math.round(p) + '% of ' + baht(g) + ' goal</span>' : '') + '</div>';
   });
-  if (bal._un) h += '<div class="mcat un" style="--g:#9A918A"><span class="mct"><span>Unsorted</span><span class="mpc">rest</span></span><b>' + baht(bal._un) + '</b><span class="mgl">Income left after your % split. Use Move to put it in a category.</span></div>';
   if (M.cats.length) h += '<button class="pill glass rp mt" data-a="mCat">' + ic('plus', 18) + 'Add category</button>';
   h += '</div><div class="pb">';
   var rec = M.tx.slice().sort(function (a, b) { return (b.date + b.at) > (a.date + a.at) ? 1 : -1; }).slice(0, 40);
   h += '<div class="label mt16 pbt"><span>Activity</span><span>' + (rec.length ? rec.length : '') + '</span></div><div class="glass list">';
   if (!rec.length) h += '<div class="empty">Nothing yet. Add your income to get started.</div>';
   rec.forEach(function (x) {
-    var title = x.type === 'in' ? (x.note || 'Income') : x.type === 'out' ? (x.note || 'Spent') : 'Moved', sub = x.type === 'in' ? 'Split into ' + Object.keys(x.split || {}).length + ' categories' : x.type === 'out' ? catName(x.cat) : catName(x.from) + ' → ' + catName(x.to);
+    var title = x.type === 'in' ? (x.note || 'Income') : x.type === 'out' ? (x.note || 'Spent') : x.from === '_un' ? 'Put in ' + catName(x.to) : 'Moved', sub = x.type === 'in' ? (Object.keys(x.split || {}).length > 1 ? 'Split into ' + Object.keys(x.split).length + ' categories' : 'To money I have') : x.type === 'out' ? catName(x.cat) : catName(x.from) + ' → ' + catName(x.to);
     h += '<button class="row rp" data-a="mTx" data-id="' + x.id + '" style="min-height:56px"><i class="mdot" style="background:' + (x.type === 'out' ? catColor(x.cat) : x.type === 'in' ? '#C8F27A' : '#9A918A') + '"></i><span class="b"><span class="t1">' + esc(title) + '</span><span class="t2">' + fmtShort(x.date) + ' · ' + esc(sub) + '</span></span><span class="mamt ' + x.type + '">' + (x.type === 'in' ? '+' : x.type === 'out' ? '−' : '') + baht(x.amt) + '</span></button>';
   });
   return h + '</div></div></div>';

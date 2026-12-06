@@ -149,7 +149,7 @@ function workSheet(w) {
   if (w.id) sheetEl._onDelete = function () { S.workouts = S.workouts.filter(function (x) { return x.id !== w.id; }); save(); rerender(); };
 }
 function catSel(name, val, withUn) {
-  var o = S.money.cats.map(function (c) { return [c.id, c.name]; }); if (withUn && moneyBal()._un) o.unshift(['_un', 'Unsorted']);
+  var o = S.money.cats.map(function (c) { return [c.id, c.name]; }); if (withUn) o.unshift(['_un', 'Money I have']);
   return sel(name, o, val);
 }
 function moneyAmt(f) { return Math.round(Math.max(0, parseFloat(String(f.amt || '').replace(/,/g, '')) || 0) * 100) / 100; }
@@ -157,16 +157,15 @@ function catSheet(c) {
   c = c || {};
   var others = S.money.cats.filter(function (x) { return x.id !== c.id; }).reduce(function (s, x) { return s + (+x.pct || 0); }, 0);
   var b = fld('Name', '<input class="inp" name="name" required maxlength="30" value="' + esc(c.name || '') + '" placeholder="e.g. Bills, Savings, Fun">') +
-    '<div class="two">' + fld('Share of income (%)', '<input class="inp" type="number" inputmode="decimal" min="0" max="' + (100 - others) + '" step="1" name="pct" value="' + (c.pct != null ? c.pct : Math.max(0, 100 - others)) + '">') + fld('Goal (฿, optional)', '<input class="inp" type="number" inputmode="decimal" min="0" name="goal" value="' + (c.goal || '') + '">') + '</div>' +
-    '<p class="sub" style="margin:-4px 2px 14px">' + (others ? 'Other categories already take ' + others + '%. ' : '') + 'You have ' + Math.max(0, 100 - others) + '% left to give.</p>';
+    fld('Goal (฿, optional)', '<input class="inp" type="number" inputmode="decimal" min="0" name="goal" value="' + (c.goal || '') + '" placeholder="e.g. 50000">');
   if (c.id) {
     var bal = moneyBal()[c.id] || 0, txs = S.money.tx.filter(function (t) { return t.cat === c.id || t.from === c.id || t.to === c.id || (t.split && t.split[c.id]); }).slice(-6).reverse();
     b += '<div class="label"><span>Balance</span><span>' + baht(bal) + '</span></div>';
-    if (txs.length) b += '<div class="glass list" style="margin-bottom:14px">' + txs.map(function (t) { var v = t.type === 'in' ? t.split[c.id] : t.type === 'out' ? -t.amt : (t.to === c.id ? t.amt : -t.amt); return '<div class="row" style="min-height:44px"><span class="b"><span class="t1" style="font-size:14px">' + esc(t.note || (t.type === 'in' ? 'Income' : t.type === 'out' ? 'Spent' : 'Moved')) + '</span><span class="t2">' + fmtShort(t.date) + '</span></span><span class="mamt ' + (v < 0 ? 'out' : 'in') + '">' + (v < 0 ? '−' : '+') + baht(Math.abs(v)) + '</span></div>'; }).join('') + '</div>';
+    if (txs.length) b += '<div class="glass list" style="margin-bottom:14px">' + txs.map(function (t) { var v = t.type === 'in' ? t.split[c.id] : t.type === 'out' ? -t.amt : (t.to === c.id ? t.amt : -t.amt); return '<div class="row" style="min-height:44px"><span class="b"><span class="t1" style="font-size:14px">' + esc(t.note || (t.type === 'in' ? 'Income' : t.type === 'out' ? 'Spent' : t.from === '_un' ? 'Put in' : 'Moved')) + '</span><span class="t2">' + fmtShort(t.date) + '</span></span><span class="mamt ' + (v < 0 ? 'out' : 'in') + '">' + (v < 0 ? '−' : '+') + baht(Math.abs(v)) + '</span></div>'; }).join('') + '</div>';
   }
   b += '<button class="pill dark rp">' + ic('check', 18, 'stroke-width:2.2') + 'Save</button>' + (c.id ? '<button type="button" class="pill rp mt" style="color:#FF8A7A" data-a="sheetDel">' + ic('trash', 18) + 'Delete category</button>' : '');
   openSheet(c.id ? 'Edit category' : 'New category', b, function (f) {
-    var d = { name: f.name.trim(), pct: Math.max(0, Math.min(100 - others, Math.round(+f.pct || 0))), goal: Math.max(0, +f.goal || 0) };
+    var d = { name: f.name.trim(), goal: Math.max(0, +f.goal || 0) };
     if (!d.name) return false;
     if (c.id) Object.assign(c, d); else S.money.cats.push(Object.assign({ id: uid(), color: MONEY_COLORS[S.money.cats.length % MONEY_COLORS.length] }, d));
     save(); rerender();
@@ -180,21 +179,30 @@ function catSheet(c) {
 }
 function confirmDel(c) { return true; }
 function incomeSheet() {
-  if (!S.money.cats.length) return catSheet();
-  var pcts = S.money.cats.map(function (c) { return '<div class="row" style="min-height:40px" data-pc="' + c.id + '"><i class="mdot" style="background:' + c.color + '"></i><span class="b"><span class="t1" style="font-size:14px">' + esc(c.name) + ' · ' + (+c.pct || 0) + '%</span></span><span class="mamt in" data-pv>฿0</span></div>'; }).join('');
-  var b = '<div class="two">' + fld('Amount (฿)', '<input class="inp" type="number" inputmode="decimal" min="0" step="0.01" name="amt" required data-split placeholder="0">') + fld('Date', '<input class="inp" type="date" name="date" value="' + today() + '">') + '</div>' +
-    fld('From', '<input class="inp" name="note" placeholder="Salary, freelance job…">') + '<div class="label"><span>How it splits</span></div><div class="glass list" style="margin-bottom:14px">' + pcts + '<div class="row hide" style="min-height:40px" data-pc="_un"><i class="mdot" style="background:#9A918A"></i><span class="b"><span class="t1" style="font-size:14px">Unsorted</span></span><span class="mamt" data-pv>฿0</span></div></div>' +
+  var b = '<div class="two">' + fld('Amount (฿)', '<input class="inp" type="number" inputmode="decimal" min="0" step="0.01" name="amt" required placeholder="0">') + fld('Date', '<input class="inp" type="date" name="date" value="' + today() + '">') + '</div>' +
+    fld('From', '<input class="inp" name="note" placeholder="Salary, freelance job…">') + '<p class="sub" style="margin:-4px 2px 14px">It goes into Money I have. Put it into categories when you’re ready.</p>' +
     '<button class="pill dark rp">' + ic('check', 18, 'stroke-width:2.2') + 'Add income</button>';
   openSheet('Add income', b, function (f) {
     var amt = moneyAmt(f); if (!amt) return false;
-    S.money.tx.push({ id: uid(), type: 'in', amt: amt, split: splitIncome(amt), note: f.note.trim(), date: f.date || today(), at: Date.now() });
-    save(); rerender(); toast('Added ' + baht(amt));
+    S.money.tx.push({ id: uid(), type: 'in', amt: amt, split: { _un: amt }, note: f.note.trim(), date: f.date || today(), at: Date.now() });
+    save(); rerender(); toast('Added ' + baht(amt) + ' to money I have');
+  });
+}
+function fillSheet(cat) {
+  if (!S.money.cats.length) return catSheet();
+  var have = moneyBal()._un || 0;
+  var b = '<div class="label"><span>Money I have</span><span>' + baht(have) + '</span></div>' + fld('Amount (฿)', '<input class="inp" type="number" inputmode="decimal" min="0" step="0.01" name="amt" required placeholder="0">') +
+    fld('Into', catSel('to', cat || S.money.cats[0].id, false)) + '<button class="pill dark rp">' + ic('check', 18, 'stroke-width:2.2') + 'Put in</button>';
+  openSheet('Put money in a category', b, function (f) {
+    var amt = moneyAmt(f); if (!amt) return false;
+    if (amt > (moneyBal()._un || 0) + 0.001) { toast('You only have ' + baht(moneyBal()._un || 0)); return 'keep'; }
+    S.money.tx.push({ id: uid(), type: 'move', amt: amt, from: '_un', to: f.to, date: today(), at: Date.now() });
+    save(); rerender();
   });
 }
 function spendSheet(cat) {
-  if (!S.money.cats.length) return catSheet();
   var b = '<div class="two">' + fld('Amount (฿)', '<input class="inp" type="number" inputmode="decimal" min="0" step="0.01" name="amt" required placeholder="0">') + fld('Date', '<input class="inp" type="date" name="date" value="' + today() + '">') + '</div>' +
-    fld('From category', catSel('cat', cat || S.money.cats[0].id, true)) + fld('What for', '<input class="inp" name="note" placeholder="Groceries, rent…">') +
+    fld('From', catSel('cat', cat || (S.money.cats[0] ? S.money.cats[0].id : '_un'), true)) + fld('What for', '<input class="inp" name="note" placeholder="Groceries, rent…">') +
     '<button class="pill dark rp">' + ic('check', 18, 'stroke-width:2.2') + 'Save</button>';
   openSheet('Spend', b, function (f) {
     var amt = moneyAmt(f); if (!amt) return false;
@@ -204,13 +212,14 @@ function spendSheet(cat) {
   });
 }
 function moveSheet() {
-  if (S.money.cats.length + (moneyBal()._un ? 1 : 0) < 2) return toast('Add at least two categories first');
+  if (!S.money.cats.length) return catSheet();
   var ids = S.money.cats.map(function (c) { return c.id; });
   var b = fld('Amount (฿)', '<input class="inp" type="number" inputmode="decimal" min="0" step="0.01" name="amt" required placeholder="0">') +
-    '<div class="two">' + fld('From', catSel('from', moneyBal()._un ? '_un' : ids[0], true)) + fld('To', catSel('to', moneyBal()._un ? ids[0] : ids[1], false)) + '</div>' +
+    '<div class="two">' + fld('From', catSel('from', ids[0], true)) + fld('To', catSel('to', ids[1] || '_un', true)) + '</div>' +
     '<button class="pill dark rp">' + ic('swap', 18) + 'Move money</button>';
   openSheet('Move between categories', b, function (f) {
     var amt = moneyAmt(f); if (!amt || f.from === f.to) return false;
+    if (amt > (moneyBal()[f.from] || 0) + 0.001) { toast(catName(f.from) + ' only has ' + baht(moneyBal()[f.from] || 0)); return 'keep'; }
     S.money.tx.push({ id: uid(), type: 'move', amt: amt, from: f.from, to: f.to, date: today(), at: Date.now() });
     save(); rerender();
   });
@@ -234,6 +243,7 @@ var A = {
   mOff: function (el) { var n = (V.mOff || 0) + +el.dataset.v; if (n > 0) return; V.mOff = n; rerender(); },
   mSpend: function () { spendSheet(); },
   mMove: function () { moveSheet(); },
+  mFill: function (el) { fillSheet(el.dataset.id); },
   mCat: function (el) { var c = el.dataset.id && S.money.cats.filter(function (x) { return x.id === el.dataset.id; })[0]; catSheet(c); },
   mTx: function (el) { var t = S.money.tx.filter(function (x) { return x.id === el.dataset.id; })[0]; if (t) txSheet(t); },
   jbook: function (el) {
@@ -455,7 +465,7 @@ document.addEventListener('submit', function (e) {
   var f = e.target, kind = f.dataset.f; if (!kind) return;
   e.preventDefault();
   var d = formData(f);
-  if (kind === 'sheet') { if (sheetSubmit && sheetSubmit(d) === false) { toast('Please check the details'); return; } closeSheet(); return; }
+  if (kind === 'sheet') { var sr = sheetSubmit && sheetSubmit(d); if (sr === false) { toast('Please check the details'); return; } if (sr === 'keep') return; closeSheet(); return; }
   if (kind === 'quick') {
     var title = (d.t || '').trim(); if (!title) return;
     var p = V.planTab, parsed = parseLine(title);
@@ -486,7 +496,7 @@ function resizeImage(file, max) {
 }
 
 /* ---------------- start ---------------- */
-var APP_VERSION = '3.8';
+var APP_VERSION = '3.9';
 if ('serviceWorker' in navigator) {
   var swReg = null, reloaded = false;
   navigator.serviceWorker.register('sw.js').then(function (r) { swReg = r; r.update(); }).catch(function () {});

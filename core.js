@@ -278,5 +278,5 @@ function splitIncome(amt) {
     if (big && pctSum >= 100) out[big.id] = Math.round((out[big.id] + rest) * 100) / 100; else out._un = rest; }
   return out;
 }
-function catName(id) { if (id === '_un') return 'Unsorted'; var c = S.money.cats.filter(function (x) { return x.id === id; })[0]; return c ? c.name : 'Removed'; }
+function catName(id) { if (id === '_un') return 'Money I have'; var c = S.money.cats.filter(function (x) { return x.id === id; })[0]; return c ? c.name : 'Removed'; }
 function catColor(id) { var c = S.money.cats.filter(function (x) { return x.id === id; })[0]; return c ? c.color : '#9A918A'; }
