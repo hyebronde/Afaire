@@ -2,6 +2,9 @@
 'use strict';
 
 var ICON = {
+  wallet: '<path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3"/><rect x="4" y="7.5" width="16" height="12" rx="2.5"/><path d="M16 13.5h.01"/>',
+  swap: '<path d="M7 4 4 7l3 3"/><path d="M4 7h13"/><path d="M17 20l3-3-3-3"/><path d="M20 17H7"/>',
+  minus: '<path d="M5 12h14"/>',
   book: '<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3"/><path d="M9 7.5h6"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2"/>',
   plan: '<circle cx="5.5" cy="7" r="1.5"/><circle cx="5.5" cy="12" r="1.5"/><circle cx="5.5" cy="17" r="1.5"/><path d="M10 7h10M10 12h10M10 17h6"/>',
@@ -224,10 +227,40 @@ function viewJournal() {
   return h + '</div></div>';
 }
 
+/* ---------------- Money ---------------- */
+function viewMoney() {
+  var M = S.money, bal = moneyBal(), t = today(), mk = t.slice(0, 7);
+  var total = Object.keys(bal).reduce(function (s, k) { return s + bal[k]; }, 0);
+  var inM = 0, outM = 0;
+  M.tx.forEach(function (x) { if (x.date.slice(0, 7) !== mk) return; if (x.type === 'in') inM += x.amt; if (x.type === 'out') outM += x.amt; });
+  var h = topbar('Money', null, '<a class="circle glass rp" href="#settings" aria-label="Settings">' + ic('gear', 20) + '</a>');
+  h += '<div class="duo"><div class="pa"><section class="mtot"><small>Total balance</small><b>' + baht(total) + '</b><div class="mio"><span>' + ic('plus', 13, 'stroke-width:2.4') + 'In this month <em>' + baht(inM) + '</em></span><span>' + ic('minus', 13, 'stroke-width:2.4') + 'Out this month <em>' + baht(outM) + '</em></span></div>' +
+    '<div class="mact"><button class="rp" data-a="mIncome">' + ic('plus', 18, 'stroke-width:2.2') + 'Income</button><button class="rp" data-a="mSpend">' + ic('minus', 18, 'stroke-width:2.2') + 'Spend</button><button class="rp" data-a="mMove">' + ic('swap', 18) + 'Move</button></div></section>';
+  var pct = M.cats.reduce(function (s, c) { return s + (+c.pct || 0); }, 0);
+  h += '<div class="label mt16"><span>Categories</span><span>' + (M.cats.length ? pct + '% of income split' : '') + '</span></div>';
+  if (!M.cats.length) h += '<div class="glass" style="padding:22px 20px;text-align:center"><p style="margin:0 0 6px;font-size:17px">Set up your categories</p><p class="sub" style="margin:0 0 14px">Make a pot for each thing you save or spend on, like Bills, Savings or Fun, and choose how much of each income goes in.</p><button class="pill dark rp" data-a="mCat">' + ic('plus', 18, 'stroke-width:2.2') + 'Add a category</button></div>';
+  M.cats.forEach(function (c) {
+    var b = bal[c.id] || 0, g = +c.goal || 0, p = g ? Math.max(0, Math.min(100, b / g * 100)) : 0;
+    h += '<button class="mcat rp" data-a="mCat" data-id="' + c.id + '" style="--g:' + c.color + '"><span class="mct"><span>' + esc(c.name) + '</span><span class="mpc">' + (+c.pct || 0) + '%</span></span><b class="' + (b < 0 ? 'neg' : '') + '">' + baht(b) + '</b>' +
+      (g ? '<span class="bar"><i style="width:' + p + '%"></i></span><span class="mgl">' + Math.round(p) + '% of ' + baht(g) + ' goal</span>' : '') + '</button>';
+  });
+  if (bal._un) h += '<div class="mcat un" style="--g:#9A918A"><span class="mct"><span>Unsorted</span><span class="mpc">rest</span></span><b>' + baht(bal._un) + '</b><span class="mgl">Income left after your % split. Use Move to put it in a category.</span></div>';
+  if (M.cats.length) h += '<button class="pill glass rp mt" data-a="mCat">' + ic('plus', 18) + 'Add category</button>';
+  h += '</div><div class="pb">';
+  var rec = M.tx.slice().sort(function (a, b) { return (b.date + b.at) > (a.date + a.at) ? 1 : -1; }).slice(0, 40);
+  h += '<div class="label mt16 pbt"><span>Activity</span><span>' + (rec.length ? rec.length : '') + '</span></div><div class="glass list">';
+  if (!rec.length) h += '<div class="empty">Nothing yet. Add your income to get started.</div>';
+  rec.forEach(function (x) {
+    var title = x.type === 'in' ? (x.note || 'Income') : x.type === 'out' ? (x.note || 'Spent') : 'Moved', sub = x.type === 'in' ? 'Split into ' + Object.keys(x.split || {}).length + ' categories' : x.type === 'out' ? catName(x.cat) : catName(x.from) + ' → ' + catName(x.to);
+    h += '<button class="row rp" data-a="mTx" data-id="' + x.id + '" style="min-height:56px"><i class="mdot" style="background:' + (x.type === 'out' ? catColor(x.cat) : x.type === 'in' ? '#C8F27A' : '#9A918A') + '"></i><span class="b"><span class="t1">' + esc(title) + '</span><span class="t2">' + fmtShort(x.date) + ' · ' + esc(sub) + '</span></span><span class="mamt ' + x.type + '">' + (x.type === 'in' ? '+' : x.type === 'out' ? '−' : '') + baht(x.amt) + '</span></button>';
+  });
+  return h + '</div></div></div>';
+}
+
 /* ---------------- Settings ---------------- */
 function viewSettings() {
   var st = S.settings, perm = ('Notification' in window) ? Notification.permission : 'unsupported';
-  var h = topbar('Settings', 'me');
+  var h = topbar('Settings', 'money');
   h += '<div class="label"><span>Reminders</span><span>' + (st.push ? 'On' : 'Off') + '</span></div><div class="glass" style="padding:16px 18px">';
   if (!isStandalone()) h += '<div class="sub" style="margin:0 0 10px">To get reminders on iPhone, open Afaire in Safari, tap Share, then Add to Home Screen, and open it from there.</div>';
   h += '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="pill dark rp" style="flex:1;height:50px" data-a="push">' + ic('bell', 18) + (st.push ? 'Reminders are on' : 'Turn on reminders') + '</button>' + (st.push ? '<button class="pill glass rp" style="flex:0 0 auto;width:auto;padding:0 18px;height:50px" data-a="testPush">Test</button>' : '') + '</div>';
@@ -247,9 +280,9 @@ function viewSettings() {
 
 var ROUTES = {
   today: [viewToday, 'f', 'Today'], plan: [viewPlan, 'b', 'Plan'], calendar: [viewCalendar, 'b', 'Plan'],
-  journal: [viewJournal, '', 'Journal'], me: [viewMe, '', 'Me'], settings: [viewSettings, 'b', 'Me']
+  journal: [viewJournal, '', 'Journal'], money: [viewMoney, '', 'Money'], me: [viewMe, '', 'Money'], settings: [viewSettings, 'b', 'Money']
 };
-var TABS = [['Today', 'sun', 'today'], ['Plan', 'plan', 'plan'], ['Add', 'plus', 'new'], ['Journal', 'book', 'journal'], ['Me', 'me', 'me']];
+var TABS = [['Today', 'sun', 'today'], ['Plan', 'plan', 'plan'], ['Add', 'plus', 'new'], ['Journal', 'book', 'journal'], ['Money', 'wallet', 'money']];
 function navHTML(active) {
   return TABS.map(function (t) {
     if (t[1] === 'plus') return '<button class="add dark rp" data-a="addPick" data-v="' + (active === 'Plan' || active === 'Today' ? V.calSel : today()) + '" aria-label="Add a task or event">' + ic('plus', 24, 'stroke-width:2') + '</button>';

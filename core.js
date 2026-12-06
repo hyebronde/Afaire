@@ -18,6 +18,7 @@ function load() {
   out.settings = Object.assign({}, DEF.settings, d.settings || {});
   out.settings.breathTimes = Object.assign({}, DEF.settings.breathTimes, (d.settings || {}).breathTimes || {});
   out.journal = out.journal || {};
+  out.money = out.money || { cats: [], tx: [] };
   return out;
 }
 var saveTimer = null;
@@ -256,3 +257,26 @@ function nextDow(dow, forceNext) {
 function baht(n) { return '฿' + Math.round(+n || 0).toLocaleString('en-US'); }
 var toastT;
 function toast(msg) { var t = document.getElementById('toast'); if (!t) return; t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove('on'); }, 2600); }
+
+/* ---------- money ---------- */
+var MONEY_COLORS = ['#FF9A4E', '#FFC872', '#FF8A9C', '#8FC2FF', '#C8F27A', '#C9A2FF', '#7FE0CC', '#F5D9B8'];
+function moneyBal() {
+  var b = { _un: 0 };
+  S.money.cats.forEach(function (c) { b[c.id] = 0; });
+  S.money.tx.forEach(function (t) {
+    if (t.type === 'in') Object.keys(t.split || {}).forEach(function (k) { b[k] = (b[k] || 0) + t.split[k]; });
+    else if (t.type === 'out') b[t.cat] = (b[t.cat] || 0) - t.amt;
+    else if (t.type === 'move') { b[t.from] = (b[t.from] || 0) - t.amt; b[t.to] = (b[t.to] || 0) + t.amt; }
+  });
+  return b;
+}
+function splitIncome(amt) {
+  var out = {}, used = 0, cats = S.money.cats.filter(function (c) { return c.pct > 0; });
+  cats.forEach(function (c) { var v = Math.floor(amt * c.pct) / 100; out[c.id] = v; used += v; });
+  var rest = Math.round((amt - used) * 100) / 100;
+  if (rest) { var big = cats.slice().sort(function (a, b) { return b.pct - a.pct; })[0]; var pctSum = cats.reduce(function (s, c) { return s + c.pct; }, 0);
+    if (big && pctSum >= 100) out[big.id] = Math.round((out[big.id] + rest) * 100) / 100; else out._un = rest; }
+  return out;
+}
+function catName(id) { if (id === '_un') return 'Unsorted'; var c = S.money.cats.filter(function (x) { return x.id === id; })[0]; return c ? c.name : 'Removed'; }
+function catColor(id) { var c = S.money.cats.filter(function (x) { return x.id === id; })[0]; return c ? c.color : '#9A918A'; }
