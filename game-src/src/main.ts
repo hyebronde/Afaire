@@ -298,10 +298,10 @@ function openStory() {
 // ---------- actions
 function act(a: string) {
   let err: string | null = null; const t = now();
-  if (a === 'build') { err = S.buildCafe(g, t); if (!err) { toast('สร้างคาเฟ่แล้ว · เจ้าของเริ่มสั่งกาแฟ'); zoneSel = 'cafe'; dust(.71, .86); } }
+  if (a === 'build') { err = S.buildCafe(g, t); if (!err) { sfxUpgrade(); toast('สร้างคาเฟ่แล้ว · เจ้าของเริ่มสั่งกาแฟ'); zoneSel = 'cafe'; dust(.71, .86); } }
   else if (a.startsWith('zone:')) { zoneSel = a.slice(5) as ZoneKey; return openSheet(a); }
-  else if (a.startsWith('up:')) { const k = a.slice(3); err = S.upgrade(g, k, t); if (!err) { const it = S.item(k); toast(`${it.name} Lv.${g.lv[k]} · รายได้ +${rate(S.totalRate(g))}/นาที`); dust(...(it.zone === 'cafe' ? [.71, .86] : [.5, .6]) as [number, number]); } }
-  else if (a.startsWith('claim:')) { const id = a.slice(6); err = S.claimTodo(g, id); if (!err) toast(`รับรางวัล ${fmt(TODOS.find(x => x.id === id)!.reward)}`); }
+  else if (a.startsWith('up:')) { const k = a.slice(3); err = S.upgrade(g, k, t); if (!err) { sfxUpgrade(); const it = S.item(k); toast(`${it.name} Lv.${g.lv[k]} · รายได้ +${rate(S.totalRate(g))}/นาที`); dust(...(it.zone === 'cafe' ? [.71, .86] : [.5, .6]) as [number, number]); } }
+  else if (a.startsWith('claim:')) { const id = a.slice(6); err = S.claimTodo(g, id); if (!err) sfxCoin(); if (!err) toast(`รับรางวัล ${fmt(TODOS.find(x => x.id === id)!.reward)}`); }
   else if (a.startsWith('go:')) { const id = a.slice(3); const map: Record<string, string> = { collect: 'coin', cafe: 'zone:cafe', brew2: 'zone:cafe', water: 'zone:park', shade: 'zone:park', cafe4: 'zone:cafe', rate60: 'zones', story: 'story', ruby3: 'dogs', sat70: 'zone:park' }; const go = map[id];
     if (go === 'coin') { closeSheet(); toast('แตะเหรียญที่ลอยอยู่เหนือสนาม'); return; } if (go === 'story') { closeSheet(); return openStory(); } return openSheet(go); }
   else if (a.startsWith('fix:')) { const k = a.slice(4); if (k === 'cafe') { zoneSel = 'cafe'; closeSheet(); focus(.71, .86); return openSheet('zone:cafe'); } zoneSel = 'park'; closeSheet(); const spot: Record<string, [number, number]> = { shade: [.74, .42], water: [.36, .7], quiet: [.2, .3], bench: [.27, .84] }; focus(...(spot[k] ?? [.5, .5])); return openSheet('zone:park'); }
@@ -335,7 +335,7 @@ function tap(x: number, y: number) {
   else if (hit.kind === 'owner') { const k = hit.id as DogKey; const r = S.reviews(g).find(r => r.who === k); if (r) { reviewShow = { k, text: r.text, until: performance.now() + 5000 }; } }
   else if (hit.kind === 'zone') { zoneSel = hit.id as ZoneKey; zoneBar(); if (hit.id === 'cafe') openSheet('zone:cafe'); }
 }
-function collectCoin(z: ZoneKey) { S.accrue(g, now()); const c = S.collect(g, z); if (c) { const r = $(`#coin-${z}`).getBoundingClientRect(), s = $('#stage').getBoundingClientRect(); floatAt('+' + fmt(c), r.left - s.left + r.width / 2, r.top - s.top); save(); } }
+function collectCoin(z: ZoneKey) { S.accrue(g, now()); const c = S.collect(g, z); if (c) { sfxCoin(); const r = $(`#coin-${z}`).getBoundingClientRect(), s = $('#stage').getBoundingClientRect(); floatAt('+' + fmt(c), r.left - s.left + r.width / 2, r.top - s.top); save(); } }
 
 // ---------- icons (soft 3D, drawn once)
 const ICONS: Record<string, string> = {};
@@ -368,5 +368,40 @@ loadAll().then(() => {
   for (let i = 0; i < Math.min(3, S.capacity(g)); i++) { const k = S.nextVisitor(g, [...dogs.keys()]); if (k) { arrive(k, false); const a = dogs.get(k)!; a.u = .35 + rnd() * .3; a.v = .4 + rnd() * .3; pickTarget(a); const p = people.get(k)!; [p.u, p.v] = [p.tu, p.tv]; } }
   requestAnimationFrame(t => { lastT = t; frame(t); });
 });
-(window as any).__game = { get g() { return g; }, S, act, collectCoin };
+(window as any).__game = { get g() { return g; }, S, act, collectCoin, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
+
+// ---------- sound: calm music (piano and music box take turns), forest ambience, soft effects
+const SOUND_KEY = 'pawparku.sound';
+let soundOn = localStorage.getItem(SOUND_KEY) !== 'off';
+let actx: AudioContext | null = null, master: GainNode | null = null, sfxGain: GainNode | null = null;
+const bufs: Record<string, AudioBuffer> = {};
+async function loadBuf(name: string) { const r = await fetch(`audio/${name}.mp3`); bufs[name] = await actx!.decodeAudioData(await r.arrayBuffer()); }
+function startAudio() {
+  if (actx) { if (actx.state === 'suspended' && soundOn) actx.resume(); return; }
+  const AC = (window as any).AudioContext || (window as any).webkitAudioContext; if (!AC) return;
+  actx = new AC() as AudioContext; master = actx.createGain(); master.gain.value = soundOn ? 1 : 0; master.connect(actx.destination);
+  sfxGain = actx.createGain(); sfxGain.gain.value = .5; sfxGain.connect(master);
+  Promise.all(['piano', 'box', 'forest'].map(loadBuf)).then(() => { playAmbient(); playTrack(0); }).catch(() => {});
+}
+function playAmbient() {
+  const s = actx!.createBufferSource(); s.buffer = bufs.forest; s.loop = true; const g = actx!.createGain(); g.gain.value = .22; s.connect(g).connect(master!); s.start();
+}
+const TRACKS = ['piano', 'box'];
+function playTrack(i: number, at = actx!.currentTime + .1) {
+  const b = bufs[TRACKS[i % 2]]; const s = actx!.createBufferSource(); s.buffer = b; const g = actx!.createGain();
+  g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(.38, at + 2); g.gain.setValueAtTime(.38, at + b.duration - 3); g.gain.linearRampToValueAtTime(0, at + b.duration);
+  s.connect(g).connect(master!); s.start(at);
+  const next = at + b.duration - 3; setTimeout(() => playTrack(i + 1, Math.max(next, actx!.currentTime + .05)), Math.max(0, (next - actx!.currentTime - 1) * 1000));
+}
+function tone(f: number, t0: number, dur: number, vol: number, type: OscillatorType = 'sine') {
+  if (!actx || !sfxGain || !soundOn) return; const o = actx.createOscillator(), g = actx.createGain(); o.type = type; o.frequency.value = f;
+  const t = actx.currentTime + t0; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .01); g.gain.exponentialRampToValueAtTime(.001, t + dur); o.connect(g).connect(sfxGain); o.start(t); o.stop(t + dur + .05);
+}
+function sfxCoin() { tone(1318, 0, .18, .5); tone(1760, .07, .3, .45); }
+function sfxUpgrade() { [523, 659, 784, 1046].forEach((f, i) => tone(f, i * .07, .5, .35, 'triangle')); tone(2093, .3, .8, .15); }
+function setSound(on: boolean) { soundOn = on; localStorage.setItem(SOUND_KEY, on ? 'on' : 'off'); if (master && actx) master.gain.setTargetAtTime(on ? 1 : 0, actx.currentTime, .1); if (on) startAudio(); $('#b-sound').textContent = on ? '🔊' : '🔇'; }
+window.addEventListener('pointerdown', () => { if (soundOn) startAudio(); }, { capture: true });
+document.addEventListener('visibilitychange', () => { if (!actx) return; if (document.hidden) actx.suspend(); else if (soundOn) actx.resume(); });
+$('#b-sound').onclick = () => setSound(!soundOn);
+$('#b-sound').textContent = soundOn ? '🔊' : '🔇';

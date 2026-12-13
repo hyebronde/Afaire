@@ -597,6 +597,7 @@ function act(a) {
     if (a === 'build') {
         err = S.buildCafe(g, t);
         if (!err) {
+            sfxUpgrade();
             toast('สร้างคาเฟ่แล้ว · เจ้าของเริ่มสั่งกาแฟ');
             zoneSel = 'cafe';
             dust(.71, .86);
@@ -610,6 +611,7 @@ function act(a) {
         const k = a.slice(3);
         err = S.upgrade(g, k, t);
         if (!err) {
+            sfxUpgrade();
             const it = S.item(k);
             toast(`${it.name} Lv.${g.lv[k]} · รายได้ +${rate(S.totalRate(g))}/นาที`);
             dust(...(it.zone === 'cafe' ? [.71, .86] : [.5, .6]));
@@ -618,6 +620,8 @@ function act(a) {
     else if (a.startsWith('claim:')) {
         const id = a.slice(6);
         err = S.claimTodo(g, id);
+        if (!err)
+            sfxCoin();
         if (!err)
             toast(`รับรางวัล ${fmt(TODOS.find(x => x.id === id).reward)}`);
     }
@@ -741,6 +745,7 @@ function tap(x, y) {
     }
 }
 function collectCoin(z) { S.accrue(g, now()); const c = S.collect(g, z); if (c) {
+    sfxCoin();
     const r = $(`#coin-${z}`).getBoundingClientRect(), s = $('#stage').getBoundingClientRect();
     floatAt('+' + fmt(c), r.left - s.left + r.width / 2, r.top - s.top);
     save();
@@ -834,6 +839,82 @@ loadAll().then(() => {
     }
     requestAnimationFrame(t => { lastT = t; frame(t); });
 });
-window.__game = { get g() { return g; }, S, act, collectCoin };
+window.__game = { get g() { return g; }, S, act, collectCoin, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator)
     navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => { });
+// ---------- sound: calm music (piano and music box take turns), forest ambience, soft effects
+const SOUND_KEY = 'pawparku.sound';
+let soundOn = localStorage.getItem(SOUND_KEY) !== 'off';
+let actx = null, master = null, sfxGain = null;
+const bufs = {};
+async function loadBuf(name) { const r = await fetch(`audio/${name}.mp3`); bufs[name] = await actx.decodeAudioData(await r.arrayBuffer()); }
+function startAudio() {
+    if (actx) {
+        if (actx.state === 'suspended' && soundOn)
+            actx.resume();
+        return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC)
+        return;
+    actx = new AC();
+    master = actx.createGain();
+    master.gain.value = soundOn ? 1 : 0;
+    master.connect(actx.destination);
+    sfxGain = actx.createGain();
+    sfxGain.gain.value = .5;
+    sfxGain.connect(master);
+    Promise.all(['piano', 'box', 'forest'].map(loadBuf)).then(() => { playAmbient(); playTrack(0); }).catch(() => { });
+}
+function playAmbient() {
+    const s = actx.createBufferSource();
+    s.buffer = bufs.forest;
+    s.loop = true;
+    const g = actx.createGain();
+    g.gain.value = .22;
+    s.connect(g).connect(master);
+    s.start();
+}
+const TRACKS = ['piano', 'box'];
+function playTrack(i, at = actx.currentTime + .1) {
+    const b = bufs[TRACKS[i % 2]];
+    const s = actx.createBufferSource();
+    s.buffer = b;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(.38, at + 2);
+    g.gain.setValueAtTime(.38, at + b.duration - 3);
+    g.gain.linearRampToValueAtTime(0, at + b.duration);
+    s.connect(g).connect(master);
+    s.start(at);
+    const next = at + b.duration - 3;
+    setTimeout(() => playTrack(i + 1, Math.max(next, actx.currentTime + .05)), Math.max(0, (next - actx.currentTime - 1) * 1000));
+}
+function tone(f, t0, dur, vol, type = 'sine') {
+    if (!actx || !sfxGain || !soundOn)
+        return;
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type;
+    o.frequency.value = f;
+    const t = actx.currentTime + t0;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + .01);
+    g.gain.exponentialRampToValueAtTime(.001, t + dur);
+    o.connect(g).connect(sfxGain);
+    o.start(t);
+    o.stop(t + dur + .05);
+}
+function sfxCoin() { tone(1318, 0, .18, .5); tone(1760, .07, .3, .45); }
+function sfxUpgrade() { [523, 659, 784, 1046].forEach((f, i) => tone(f, i * .07, .5, .35, 'triangle')); tone(2093, .3, .8, .15); }
+function setSound(on) { soundOn = on; localStorage.setItem(SOUND_KEY, on ? 'on' : 'off'); if (master && actx)
+    master.gain.setTargetAtTime(on ? 1 : 0, actx.currentTime, .1); if (on)
+    startAudio(); $('#b-sound').textContent = on ? '🔊' : '🔇'; }
+window.addEventListener('pointerdown', () => { if (soundOn)
+    startAudio(); }, { capture: true });
+document.addEventListener('visibilitychange', () => { if (!actx)
+    return; if (document.hidden)
+    actx.suspend();
+else if (soundOn)
+    actx.resume(); });
+$('#b-sound').onclick = () => setSound(!soundOn);
+$('#b-sound').textContent = soundOn ? '🔊' : '🔇';

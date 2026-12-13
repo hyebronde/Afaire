@@ -51,3 +51,4 @@ h3{margin:0;font-size:18px}.sub{font-size:12.5px;color:#8A889C;margin:3px 0 10px
 .float{position:absolute;z-index:3;transform:translate(-50%,0);color:#fff;font-weight:800;font-size:16px;text-shadow:0 1px 3px rgba(30,40,30,.6);animation:fl 1.2s ease-out forwards;pointer-events:none}
 @keyframes fl{to{transform:translate(-50%,-40px);opacity:0}}
 .dust{position:absolute;z-index:3;width:14px;height:14px;border-radius:50%;background:rgba(255,248,235,.9);animation:du .9s ease-out forwards;pointer-events:none}@keyframes du{to{transform:translateY(-30px) scale(2);opacity:0}}
+#b-sound{position:absolute;left:12px;top:calc(env(safe-area-inset-top) + 104px);width:46px;height:46px;border-radius:15px;background:rgba(255,255,255,.94);font-size:20px;box-shadow:0 4px 10px rgba(30,50,30,.22);z-index:3}
