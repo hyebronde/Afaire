@@ -6,7 +6,7 @@ export const OFFLINE_CAP_MIN = 8 * 60; // coins pile up for at most 8 hours
 export const CAFE_BUILD = 700;
 // income (฿/min) at level L = base + per*(L-1) when L ≥ 1; cost to reach level L+1 = cost0 * 1.7^L
 export const ITEMS = [
-    { key: 'lawn', zone: 'park', name: 'ลานหญ้าวิ่งเล่น', icon: '🌱', base: 20, per: 10, max: 5, cost0: 250, sat: [0, 0, 2, 2, 2], startLv: 1, note: 'รับหมาได้มากขึ้น' },
+    { key: 'lawn', zone: 'park', name: 'ลานหญ้าวิ่งเล่น', icon: '🌱', base: 20, per: 10, max: 5, cost0: 250, sat: [0, 0, 2, 2, 2], startLv: 1, note: 'ขยายสนาม รับหมาได้มากขึ้น' },
     { key: 'water', zone: 'park', name: 'ถังน้ำดื่ม', icon: '💧', base: 6, per: 3, max: 3, cost0: 150, sat: [6, 2, 2], startLv: 0 },
     { key: 'bench', zone: 'park', name: 'ม้านั่งเจ้าของ', icon: '🪑', base: 5, per: 3, max: 3, cost0: 200, sat: [4, 2, 2], startLv: 0 },
     { key: 'shade', zone: 'park', name: 'ร่มกันแดด', icon: '⛱️', base: 4, per: 2, max: 3, cost0: 450, sat: [8, 2, 2], startLv: 0, note: 'หมาวิ่งเหนื่อยแล้วมีที่หลบแดด' },

@@ -52,3 +52,22 @@ h3{margin:0;font-size:18px}.sub{font-size:12.5px;color:#8A889C;margin:3px 0 10px
 @keyframes fl{to{transform:translate(-50%,-40px);opacity:0}}
 .dust{position:absolute;z-index:3;width:14px;height:14px;border-radius:50%;background:rgba(255,248,235,.9);animation:du .9s ease-out forwards;pointer-events:none}@keyframes du{to{transform:translateY(-30px) scale(2);opacity:0}}
 #b-sound{position:absolute;left:12px;top:calc(env(safe-area-inset-top) + 104px);width:46px;height:46px;border-radius:15px;background:rgba(255,255,255,.94);font-size:20px;box-shadow:0 4px 10px rgba(30,50,30,.22);z-index:3}
+/* ---------- desktop / computer layout */
+#keys{display:none}
+@media (min-width:900px){
+  #stage{max-width:none}
+  #hud{top:14px}
+  .cap{flex-direction:row;gap:14px;padding:9px 18px}
+  #b-sound{top:14px;left:16px}
+  .side{top:14px;right:16px;flex-direction:row}
+  #zbar{left:16px;right:auto;width:440px;bottom:16px}
+  #bar{left:auto;right:16px;bottom:16px;gap:10px}
+  #bar button{width:84px}
+  #b-home{right:16px;bottom:100px}
+  #scrim{background:transparent;pointer-events:none}
+  #sheet{left:auto;top:0;bottom:0;right:0;width:400px;max-height:none;border-radius:26px 0 0 26px;transform:translateX(105%);padding-top:22px;box-shadow:-10px 0 30px rgba(30,50,30,.2)}
+  #sheet.on{transform:none}
+  #storywrap{padding:40px}#story{max-width:440px}
+  #toast{top:80px}
+  #keys{display:block;position:absolute;left:16px;bottom:96px;z-index:2;font-size:11.5px;color:#fff;background:rgba(30,45,30,.45);border-radius:12px;padding:6px 10px;pointer-events:none}
+}
