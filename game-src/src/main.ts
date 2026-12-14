@@ -3,7 +3,7 @@ import { CAFE_BUILD, DAILY, DOG_ORDER, DOGS, DogKey, INNER_R, ITEMS, OFFLINE_CAP
 import * as S from './sim.js';
 
 // ---------- assets
-interface LayerMeta { x: number; y: number; w: number; h: number; wx: number; wy: number }
+interface LayerMeta { x: number; y: number; w: number; h: number; wx: number; wy: number; g?: number; ob?: number[] }
 interface CharMeta { frames: string[]; fw: number; fh: number; ax: number; ay: number }
 let META: { base: { res: number[]; aff: { o: number[]; ex: number[]; ey: number[]; ez: number[] } }; layers: Record<string, LayerMeta>; chars: Record<string, CharMeta> };
 const IMG: Record<string, HTMLImageElement> = {};
@@ -11,7 +11,8 @@ function load(n: string, src: string) { return new Promise<void>(res => { const 
 async function loadAll() {
   META = await (await fetch('g3/meta.json')).json();
   const jobs = [load('base', 'g3/base.webp')];
-  for (const k in META.layers) jobs.push(load('L_' + k, `g3/L_${k}.webp`));
+  for (const k in META.layers) { jobs.push(load('L_' + k, `g3/L_${k}.webp`)); if (META.layers[k].g) jobs.push(load('G_' + k, `g3/G_${k}.webp`)); }
+  jobs.push(load('mask', 'g3/mask_lawn.webp'));
   for (const k in META.chars) jobs.push(load('S_' + k, `g3/S_${k}.webp`));
   await Promise.all(jobs);
 }
@@ -47,21 +48,39 @@ const inSlice = (a: number, a0: number, a1: number) => a0 <= a1 ? a >= a0 && a <
 function sectorAt(x: number, y: number) { const a = ang(x, y); return SECTORS.find(s => inSlice(a, s.a0, s.a1))!; }
 function walkable(x: number, y: number) {
   const r = Math.hypot(x - PARK_CENTER.x, y - PARK_CENTER.y);
-  if (r > OUTER_R) return Math.abs(x) < 1.1 && y < 0 && y > -17.5;   // path to the gate
+  if (Math.abs(x) < 1.1 && y < 0 && y > -17.5) return true;            // path to the gate is always open
+  if (r > OUTER_R) return false;
   if (r <= INNER_R) return true;
   return sectorAt(x, y).lv <= g.park;
 }
 
+function segOk(ax: number, ay: number, bx: number, by: number) {
+  const n = Math.ceil(Math.hypot(bx - ax, by - ay) / .25);
+  for (let i = 1; i <= n; i++) { const t = i / n; if (!walkable(ax + (bx - ax) * t, ay + (by - ay) * t)) return false; }
+  return true;
+}
+// a point pulled inward into the always-open inner circle, along the same angle
+function radIn(x: number, y: number): [number, number] | null {
+  const dx = x - PARK_CENTER.x, dy = y - PARK_CENTER.y, r = Math.hypot(dx, dy); const R = INNER_R - 1.4;
+  if (r <= R) return null; return [PARK_CENTER.x + dx / r * R, PARK_CENTER.y + dy / r * R];
+}
+type Mover = { x: number; y: number; tx: number; ty: number; flip: boolean; wp?: [number, number][] };
+function goTo(p: Mover, x: number, y: number) {
+  p.tx = x; p.ty = y; p.wp = [];
+  if (segOk(p.x, p.y, x, y)) return;
+  const a = radIn(p.x, p.y), b = radIn(x, y);
+  if (a) p.wp.push(a); if (b) p.wp.push(b);
+}
 // ---------- what is placed in the park, from item levels
 interface Placed { layer: string; key: string; flat?: boolean }
 function placed(): Placed[] {
   const L = g.lv, out: Placed[] = []; const add = (layer: string, key: string, flat = false) => { if (META.layers[layer]) out.push({ layer, key, flat }); };
   if (L.water) add('water', 'water');
   const sideL = L.bench >= 1, shL = L.shade >= 1, sideR = L.bench >= 2, shR = L.shade >= 2;
-  if (sideL || shL) add(sideL && shL ? 'seatL_bs' : sideL ? 'seatL_b' : 'seatL_s', sideL ? 'bench' : 'shade');
-  if (sideR || shR) add(sideR && shR ? 'seatR_bs' : sideR ? 'seatR_b' : 'seatR_s', sideR ? 'bench' : 'shade');
+  if (sideL) add('seatL_b', 'bench'); if (shL) add('seatL_s', 'shade');
+  if (sideR) add('seatR_b', 'bench'); if (shR) add('seatR_s', 'shade');
   if (L.quiet) add('quiet', 'quiet');
-  if (g.park >= 2 && L.seats) { add('entry0', 'seats'); add('entry1', 'seats'); if (L.seats >= 2) { add('entry2', 'seats'); add('entry3', 'seats'); } }
+  if (g.park >= 2 && L.seats) for (const i of L.seats >= 2 ? [0, 1, 2, 3] : [0, 1]) { add(`entry${i}_b`, 'seats'); add(`entry${i}_s`, 'seats'); }
   if (L.hurdle) { add('hurdle2', 'hurdle'); if (L.hurdle >= 2 && g.park >= 3) add('hurdle1', 'hurdle'); }
   for (const k of ['aframe', 'weave', 'tire', 'tunnel', 'clean', 'bath', 'sitter']) if (L[k]) add(k, k);
   for (const k of ['mud', 'pool', 'toys']) if (L[k]) add(k, k, true);
@@ -89,8 +108,8 @@ const SEATS: Seat[] = [
 // ---------- agents
 let rs = 7; const rnd = () => (rs = rs * 16807 % 2147483647) / 2147483647;
 type DogPose = 'stand' | 'walkA' | 'walkB' | 'run' | 'sniff' | 'sleep';
-interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number] }
-interface Owner { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'stand' | 'sit' | 'leave'; act: 'follow' | 'sit' | 'play' | 'cafe' | 'leave'; until: number; flip: boolean; phase: number; seat: Seat | null }
+interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number]; wp?: [number, number][] }
+interface Owner { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'stand' | 'sit' | 'leave'; act: 'follow' | 'sit' | 'play' | 'cafe' | 'leave'; until: number; flip: boolean; phase: number; seat: Seat | null; wp?: [number, number][] }
 const dogs = new Map<DogKey, Dog>(); const owners = new Map<DogKey, Owner>();
 const GATE: [number, number] = [0, -16.9];
 function randomFree(cx = 0, cy = .56, r = OUTER_R): [number, number] {
@@ -105,10 +124,10 @@ function itemSpot(key: string): [number, number] | null {
 function planDog(d: Dog) {
   const prof = DOGS[d.k]; const like = prof.likeItem && g.lv[prof.likeItem] ? itemSpot(prof.likeItem) : null;
   const r = rnd();
-  if (like && r < .35) { [d.tx, d.ty] = like; d.mode = prof.style === 'ball' ? 'run' : 'walk'; d.around = like; d.loops = 2 + Math.floor(rnd() * 3); return; }
-  if (prof.style === 'quiet') { const q = itemSpot('quiet') ?? itemSpot('bench'); if (q) { [d.tx, d.ty] = q; d.mode = 'walk'; return; } }
-  if (prof.style === 'edge') { for (let i = 0; i < 20; i++) { const a = rnd() * 6.283, rr = 6.4 + rnd() * 2.4; const x = Math.cos(a) * rr, y = .56 + Math.sin(a) * rr; if (free(x, y)) { d.tx = x; d.ty = y; break; } } d.mode = 'walk'; return; }
-  [d.tx, d.ty] = randomFree(); d.mode = prof.style === 'ball' && rnd() < .6 ? 'run' : 'walk';
+  if (like && r < .35) { goTo(d, like[0], like[1]); d.mode = prof.style === 'ball' ? 'run' : 'walk'; d.around = like; d.loops = 2 + Math.floor(rnd() * 3); return; }
+  if (prof.style === 'quiet') { const q = itemSpot('quiet') ?? itemSpot('bench'); if (q) { goTo(d, q[0], q[1]); d.mode = 'walk'; return; } }
+  if (prof.style === 'edge') { for (let i = 0; i < 20; i++) { const a = rnd() * 6.283, rr = 6.4 + rnd() * 2.4; const x = Math.cos(a) * rr, y = .56 + Math.sin(a) * rr; if (free(x, y)) { goTo(d, x, y); break; } } d.mode = 'walk'; return; }
+  { const [x, y] = randomFree(); goTo(d, x, y); } d.mode = prof.style === 'ball' && rnd() < .6 ? 'run' : 'walk';
 }
 function arrive(k: DogKey, count = true, inside = false) {
   const [x, y] = inside ? randomFree(0, .56, 9) : GATE;
@@ -118,8 +137,8 @@ function arrive(k: DogKey, count = true, inside = false) {
   if (count) { S.visit(g, k); save(); }
 }
 function leave(k: DogKey) {
-  const d = dogs.get(k), o = owners.get(k); if (d) { d.mode = 'leave'; d.tx = GATE[0]; d.ty = GATE[1] - 1; d.wait = 0; }
-  if (o) { if (o.seat) o.seat.taken = null; o.seat = null; o.act = 'leave'; o.tx = GATE[0] + .5; o.ty = GATE[1] - 1; }
+  const d = dogs.get(k), o = owners.get(k); if (d) { d.mode = 'leave'; goTo(d, GATE[0], GATE[1] - 1); d.wait = 0; }
+  if (o) { if (o.seat) o.seat.taken = null; o.seat = null; o.act = 'leave'; goTo(o, GATE[0] + .5, GATE[1] - 1); }
 }
 let nextChange = performance.now() + 3000;
 function manageVisitors(t: number) {
@@ -131,14 +150,20 @@ function planOwner(o: Owner, t: number) {
   const d = dogs.get(o.k); const r = rnd();
   if (o.seat) { o.seat.taken = null; o.seat = null; }
   const seats = SEATS.filter(s => s.need() && !s.taken);
-  if (seats.length && r < .35) { const s = seats[Math.floor(rnd() * seats.length)]; s.taken = o.k; o.seat = s; o.act = 'sit'; o.tx = s.x; o.ty = s.y; o.until = t + 15000 + rnd() * 20000; S.track(g, 'd_sit'); return; }
+  if (seats.length && r < .35) { const s = seats[Math.floor(rnd() * seats.length)]; s.taken = o.k; o.seat = s; o.act = 'sit'; goTo(o, s.x, s.y); o.until = t + 15000 + rnd() * 20000; S.track(g, 'd_sit'); return; }
   if (d && r < .6) { o.act = 'play'; o.until = t + 8000 + rnd() * 6000; return; }
-  if (g.cafe && r < .72) { const m = META.layers[S.zoneLevel(g, 'cafe') >= 3 ? 'cafe' : 'cart']; const a = Math.atan2(m.wy - .56, m.wx); o.tx = m.wx - Math.cos(a) * 2.8; o.ty = m.wy - Math.sin(a) * 2.8; o.act = 'cafe'; o.until = t + 9000 + rnd() * 8000; return; }
+  if (g.cafe && r < .72) { const m = META.layers[S.zoneLevel(g, 'cafe') >= 3 ? 'cafe' : 'cart']; const a = Math.atan2(m.wy - .56, m.wx); goTo(o, m.wx - Math.cos(a) * 2.8, m.wy - Math.sin(a) * 2.8); o.act = 'cafe'; o.until = t + 9000 + rnd() * 8000; return; }
   o.act = 'follow'; o.until = t + 10000 + rnd() * 10000;
 }
-function step(p: { x: number; y: number; tx: number; ty: number; flip: boolean }, speed: number, dt: number) {
+function step(p: Mover, speed: number, dt: number): boolean {
+  if (p.wp && p.wp.length) { const [wx, wy] = p.wp[0]; if (Math.hypot(wx - p.x, wy - p.y) < .15) { p.wp.shift(); return step(p, speed, dt); }
+    const q: Mover = { x: p.x, y: p.y, tx: wx, ty: wy, flip: p.flip }; stepTo(q, speed, dt); p.x = q.x; p.y = q.y; p.flip = q.flip; return false; }
+  return stepTo(p, speed, dt);
+}
+function stepTo(p: Mover, speed: number, dt: number) {
   const dx = p.tx - p.x, dy = p.ty - p.y, dist = Math.hypot(dx, dy); if (dist < .05) return true;
   const s = Math.min(dist, speed * dt); const nx = p.x + dx / dist * s, ny = p.y + dy / dist * s;
+  if (!walkable(nx, ny) && walkable(p.x, p.y)) { p.tx = p.x; p.ty = p.y; p.wp = []; return true; }   // never step into a locked area
   if (!BLK.some(([bx, by, r]) => Math.hypot(nx - bx, ny - by) < r * .85) || !BLK.some(([bx, by, r]) => Math.hypot(p.x - bx, p.y - by) >= r * .85)) { p.x = nx; p.y = ny; }
   else { // slide around the obstacle
     const ox = p.x - dy / dist * s, oy = p.y + dx / dist * s; if (!BLK.some(([bx, by, r]) => Math.hypot(ox - bx, oy - by) < r * .85)) { p.x = ox; p.y = oy; } else { p.tx = p.x; p.ty = p.y; return true; }
@@ -152,7 +177,7 @@ function moveAll(dt: number, t: number) {
     const arrived = step(d, d.mode === 'run' ? 3.6 : d.mode === 'leave' ? 2.2 : 1.4, dt);
     if (!arrived) { d.pose = d.mode === 'run' ? 'run' : (Math.floor(d.phase) % 2 ? 'walkB' : 'walkA'); continue; }
     if (d.mode === 'leave') { dogs.delete(d.k); continue; }
-    if (d.around && d.loops > 0) { d.loops--; const [cx, cy] = d.around; const a = rnd() * 6.283; const x = cx + Math.cos(a) * 1.6, y = cy + Math.sin(a) * 1.2; if (free(x, y)) { d.tx = x; d.ty = y; } continue; }
+    if (d.around && d.loops > 0) { d.loops--; const [cx, cy] = d.around; const a = rnd() * 6.283; const x = cx + Math.cos(a) * 1.6, y = cy + Math.sin(a) * 1.2; if (free(x, y)) goTo(d, x, y); continue; }
     d.around = undefined;
     const st = DOGS[d.k].style, r = rnd();
     if (st === 'quiet' && r < .6) { d.pose = 'sleep'; d.wait = 7 + rnd() * 7; }
@@ -168,7 +193,7 @@ function moveAll(dt: number, t: number) {
     if (o.act === 'leave') { o.mode = 'walk'; if (step(o, 1.6, dt) && !d) owners.delete(o.k); continue; }
     if (t > o.until) planOwner(o, t);
     if (o.act === 'follow' || o.act === 'play') {
-      if (d) { const far = Math.hypot(d.x - o.x, d.y - o.y); if (far > (o.act === 'play' ? 1 : 2.4)) { o.tx = d.x + (o.x < d.x ? -.8 : .8); o.ty = d.y + .3; } else { o.tx = o.x; o.ty = o.y; } }
+      if (d) { const far = Math.hypot(d.x - o.x, d.y - o.y); if (far > (o.act === 'play' ? 1 : 2.4)) { let fx = d.x + (o.x < d.x ? -.8 : .8), fy = d.y + .3; if (!walkable(fx, fy)) { fx = d.x; fy = d.y; } if (Math.abs(fx - o.tx) + Math.abs(fy - o.ty) > .4 || !o.wp) goTo(o, fx, fy); } else { o.tx = o.x; o.ty = o.y; o.wp = []; } }
       const run = o.act === 'play' && d?.mode === 'run';
       const done = step(o, run ? 3.2 : 1.3, dt); o.mode = done ? 'stand' : run ? 'run' : 'walk'; if (done && d) o.flip = d.x < o.x;
       continue;
@@ -190,11 +215,14 @@ function frame(t: number) {
   manageVisitors(t); moveAll(dt, t); draw(t); updateHud(t);
   requestAnimationFrame(frame);
 }
-function drawLayer(name: string) {
-  const m = META.layers[name], im = IMG['L_' + name]; if (!m || !im?.width) return;
-  const [X, Y] = SC(m.x, m.y); const w = m.w * cam.s, h = m.h * cam.s; if (X > VW || Y > VH || X + w < 0 || Y + h < 0) return;
-  ctx.drawImage(im, X, Y, w, h);
+function drawLayer(name: string, pre = 'L_', alpha = 1) {
+  const m = META.layers[name], im = IMG[pre + name]; if (!m || !im?.width) return;
+  const [X, Y] = SC(m.x, m.y); const w = im.width * cam.s, h = im.height * cam.s; if (X > VW || Y > VH || X + w < 0 || Y + h < 0) return;
+  if (alpha < 1) { ctx.save(); ctx.globalAlpha = alpha; ctx.drawImage(im, X, Y, w, h); ctx.restore(); } else ctx.drawImage(im, X, Y, w, h);
 }
+const isCanopy = (layer: string) => /^(seat[LR]_s|entry\d_s)$/.test(layer);
+// screen rectangles of characters drawn this frame, to see through an umbrella that hides someone
+let charRects: { x: number; y: number; w: number; h: number; wy: number }[] = [];
 function drawChar(key: string, pose: string, x: number, y: number, flip: boolean, lift = 0) {
   const m = META.chars[key], im = IMG['S_' + key]; if (!m || !im?.width) return null;
   const i = Math.max(0, m.frames.indexOf(pose)); const k = cam.s * .5;    // sprites are 144 px/m, the base 72 px/m
@@ -204,6 +232,10 @@ function drawChar(key: string, pose: string, x: number, y: number, flip: boolean
   ctx.drawImage(im, i * m.fw, 0, m.fw, m.fh, -m.ax * k, -m.ay * k, w, h); ctx.restore();
   return { x: X - (flip ? w - m.ax * k : m.ax * k), y: Y - m.ay * k - lift, w, h };
 }
+function hidesSomeone(layer: string) {
+  const m = META.layers[layer]; const ob = m.ob ?? [0, 0, m.w, m.h]; const [X, Y] = SC(m.x + ob[0], m.y + ob[1]); const w = ob[2] * cam.s, h = ob[3] * cam.s * .75;
+  return charRects.some(c => c.wy > m.wy - .6 && c.x < X + w && c.x + c.w > X && c.y < Y + h && c.y + c.h > Y && (Math.min(c.y + c.h, Y + h) - Math.max(c.y, Y)) > c.h * .3);
+}
 function sectorPath(lv: number) {
   const s = SECTORS.find(q => q.lv === lv)!; let a0 = s.a0, a1 = s.a1; if (a1 <= a0) a1 += 360;
   ctx.beginPath(); const N = 28;
@@ -211,14 +243,33 @@ function sectorPath(lv: number) {
   for (let i = N; i >= 0; i--) { const a = (a0 + (a1 - a0) * i / N) * Math.PI / 180; const [X, Y] = W2S(PARK_CENTER.x + Math.cos(a) * INNER_R, PARK_CENTER.y + Math.sin(a) * INNER_R); ctx.lineTo(X, Y); }
   ctx.closePath(); return s;
 }
+// locked slices: drawn once into a base-image-sized canvas (quarter scale), clipped by the lawn mask so trees in front stay bright
+let shadeCv: HTMLCanvasElement | null = null, shadeFor = -1;
+function drawLockShade() {
+  const mk = IMG.mask; if (!mk?.width) return;
+  if (shadeFor !== g.park || !shadeCv) {
+    shadeFor = g.park; const c = shadeCv ?? document.createElement('canvas'); shadeCv = c; c.width = mk.width; c.height = mk.height;
+    const x = c.getContext('2d')!; x.clearRect(0, 0, c.width, c.height); const k = mk.width / 2736;
+    const toC = (wx: number, wy: number): [number, number] => { const [bx, by] = B(wx, wy); return [bx * k, by * k]; };
+    for (const s of SECTORS) {
+      if (s.lv <= g.park) continue; let a0 = s.a0, a1 = s.a1; if (a1 <= a0) a1 += 360; const N = 36;
+      x.beginPath();
+      for (let i = 0; i <= N; i++) { const a = (a0 + (a1 - a0) * i / N) * Math.PI / 180; const [X, Y] = toC(PARK_CENTER.x + Math.cos(a) * (OUTER_R + 1.2), PARK_CENTER.y + Math.sin(a) * (OUTER_R + 1.2)); i ? x.lineTo(X, Y) : x.moveTo(X, Y); }
+      for (let i = N; i >= 0; i--) { const a = (a0 + (a1 - a0) * i / N) * Math.PI / 180; const [X, Y] = toC(PARK_CENTER.x + Math.cos(a) * INNER_R, PARK_CENTER.y + Math.sin(a) * INNER_R); x.lineTo(X, Y); }
+      x.closePath(); x.fillStyle = 'rgba(38,58,34,.5)'; x.fill(); x.setLineDash([3, 3]); x.strokeStyle = 'rgba(255,252,240,.8)'; x.lineWidth = 1; x.stroke();
+    }
+    x.globalCompositeOperation = 'destination-in'; x.drawImage(mk, 0, 0); x.globalCompositeOperation = 'source-over';
+  }
+  const [X, Y] = SC(0, 0); ctx.drawImage(shadeCv, X, Y, 2736 * cam.s, 3816 * cam.s);
+}
 function draw(t: number) {
   hits = []; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.fillStyle = '#4E7044'; ctx.fillRect(0, 0, VW, VH);
   const base = IMG.base; if (base?.width) { const [X, Y] = SC(0, 0); ctx.drawImage(base, X, Y, 2736 * cam.s, 3816 * cam.s); }
   // locked slices: shaded with a dashed fence and the level that opens them
+  drawLockShade();
   for (const s of SECTORS) {
     if (s.lv <= g.park) continue;
-    sectorPath(s.lv); ctx.fillStyle = 'rgba(38,58,34,.5)'; ctx.fill(); ctx.save(); ctx.setLineDash([8, 7]); ctx.strokeStyle = 'rgba(255,252,240,.85)'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
     let a0 = s.a0, a1 = s.a1; if (a1 <= a0) a1 += 360; const am = (a0 + a1) / 2 * Math.PI / 180, rm = (INNER_R + OUTER_R) / 2;
     const [X, Y] = W2S(PARK_CENTER.x + Math.cos(am) * rm, PARK_CENTER.y + Math.sin(am) * rm);
     const label = s.lv === g.park + 1 ? `🔒 ขยายสนาม Lv.${s.lv}` : `🔒 Lv.${s.lv}`;
@@ -228,7 +279,8 @@ function draw(t: number) {
     hits.push({ kind: 'expand', id: String(s.lv), x: X - tw / 2, y: Y - 14, w: tw, h: 28 });
   }
   const P = placed(); BLK = blockers();
-  P.filter(p => p.flat).forEach(p => drawLayer(p.layer));
+  P.forEach(p => { if (!p.flat && META.layers[p.layer]?.g) drawLayer(p.layer, 'G_'); });
+  P.filter(p => p.flat).forEach(p => { if (META.layers[p.layer]?.g) drawLayer(p.layer, 'G_'); drawLayer(p.layer); });
   // empty plots for things you can build now
   for (const it of ITEMS) {
     if (it.zone !== 'park' || g.lv[it.key] || (it.needPark ?? 1) > g.park || !PLOT_LAYER[it.key] || it.key === 'toys') continue;
@@ -243,9 +295,10 @@ function draw(t: number) {
     ctx.font = `${Math.round(r)}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText('☕', X, Y - r * .5); hits.push({ kind: 'zone', id: 'cafe', x: X - r * 1.5, y: Y - r * 1.5, w: r * 3, h: r * 2.2 }); }
   // depth-sorted: buildings, dogs, owners (further = larger world y = drawn first)
   const items: { y: number; f: () => void }[] = [];
-  for (const p of P) if (!p.flat) { const m = META.layers[p.layer]; items.push({ y: m.wy, f: () => { drawLayer(p.layer); const [X, Y] = SC(m.x, m.y); hits.push({ kind: p.key === 'cafe' ? 'zone' : 'item', id: p.key === 'cafe' ? 'cafe' : p.key, x: X, y: Y, w: m.w * cam.s, h: m.h * cam.s }); } }); }
-  for (const d of dogs.values()) items.push({ y: d.y, f: () => { const lift = d.pose === 'run' ? Math.abs(Math.sin(d.phase)) * 6 * cam.s : 0; const r = drawChar(d.k, d.pose, d.x, d.y, d.flip, lift); if (r) hits.push({ kind: 'dog', id: d.k, ...r }); } });
-  for (const o of owners.values()) items.push({ y: o.mode === 'sit' ? o.y - .6 : o.y - .01, f: () => { const pose = o.mode === 'sit' ? 'sit' : o.mode === 'run' ? 'run' : o.mode === 'walk' ? (Math.floor(o.phase) % 2 ? 'walkB' : 'walkA') : 'stand'; const r = drawChar('own_' + o.k, pose, o.x, o.y, o.flip); if (r) hits.push({ kind: 'owner', id: o.k, ...r }); } });
+  charRects = [];
+  for (const p of P) if (!p.flat) { const m = META.layers[p.layer]; const can = isCanopy(p.layer); items.push({ y: can ? m.wy - .6 : m.wy, f: () => { drawLayer(p.layer, 'L_', can && hidesSomeone(p.layer) ? .45 : 1); const [X, Y] = SC(m.x, m.y); hits.push({ kind: p.key === 'cafe' ? 'zone' : 'item', id: p.key === 'cafe' ? 'cafe' : p.key, x: X, y: Y, w: m.w * cam.s, h: m.h * cam.s }); } }); }
+  for (const d of dogs.values()) items.push({ y: d.y, f: () => { const lift = d.pose === 'run' ? Math.abs(Math.sin(d.phase)) * 6 * cam.s : 0; const r = drawChar(d.k, d.pose, d.x, d.y, d.flip, lift); if (r) { hits.push({ kind: 'dog', id: d.k, ...r }); charRects.push({ ...r, wy: d.y }); } } });
+  for (const o of owners.values()) items.push({ y: o.mode === 'sit' ? o.y - .05 : o.y - .01, f: () => { const pose = o.mode === 'sit' ? 'sit' : o.mode === 'run' ? 'run' : o.mode === 'walk' ? (Math.floor(o.phase) % 2 ? 'walkB' : 'walkA') : 'stand'; const r = drawChar('own_' + o.k, pose, o.x, o.y, o.flip); if (r) { hits.push({ kind: 'owner', id: o.k, ...r }); charRects.push({ ...r, wy: o.y }); } } });
   items.sort((a, b) => b.y - a.y).forEach(i => i.f());
   if (g.lv.lights) lights(t);
   if (g.cafe) steam(t);
@@ -467,7 +520,7 @@ loadAll().then(() => {
   for (let i = 0; i < Math.min(3, S.capacity(g)); i++) { const k = S.nextVisitor(g, [...dogs.keys()]); if (k) arrive(k, false, true); }
   requestAnimationFrame(t => { lastT = t; frame(t); });
 });
-(window as any).__game = { get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
+(window as any).__game = { walkable, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
 
 // ---------- sound: calm music (piano and music box take turns), forest ambience, soft effects
