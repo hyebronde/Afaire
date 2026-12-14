@@ -1,203 +1,263 @@
-// Paw Parku — rendering + UI (idle version)
-import { CAFE_BUILD, DOGS, DogKey, ITEMS, LOCKED_ZONES, OFFLINE_CAP_MIN, RUBY_STORY, SAVE_KEY, STORY_REWARD, TODOS, ZONES, ZoneKey } from './data.js';
+// Paw Parku v3 — clay park rendered in Blender, dogs and owners roam the whole park
+import { CAFE_BUILD, DAILY, DOG_ORDER, DOGS, DogKey, INNER_R, ITEMS, OFFLINE_CAP_MIN, OUTER_R, PARK_CENTER, PARK_MAX, PARK_UNLOCK, SAVE_KEY, SECTORS, STORIES, TODOS, ZONES, ZoneKey } from './data.js';
 import * as S from './sim.js';
 
 // ---------- assets
-const POSES = ['walk1', 'walk2', 'run', 'sniff', 'sleep'] as const;
-type Pose = typeof POSES[number];
+interface LayerMeta { x: number; y: number; w: number; h: number; wx: number; wy: number }
+interface CharMeta { frames: string[]; fw: number; fh: number; ax: number; ay: number }
+let META: { base: { res: number[]; aff: { o: number[]; ex: number[]; ey: number[]; ez: number[] } }; layers: Record<string, LayerMeta>; chars: Record<string, CharMeta> };
 const IMG: Record<string, HTMLImageElement> = {};
-const names: string[] = ['map', 'tree', 'bush', 'bench', 'cart', 'kiosk', 'gateL', 'gateR'];
-(Object.keys(DOGS) as DogKey[]).forEach(k => POSES.forEach(p => names.push(`${k}_${p}`)));
-const OWNER: Record<DogKey, number> = { rocky: 3, ruby: 0, mochi: 4, latte: 6, bento: 13, nam: 11 };
-Object.values(OWNER).forEach(i => { names.push(`own${i}_a`, `own${i}_b`, `own${i}_s`); });
-function loadAll() { return Promise.all(names.map(n => new Promise<void>(res => { const i = new Image(); i.onload = () => res(); i.onerror = () => res(); i.src = `img/${n}.${n === 'map' ? 'jpg' : 'png'}`; IMG[n] = i; }))); }
+function load(n: string, src: string) { return new Promise<void>(res => { const i = new Image(); i.onload = () => res(); i.onerror = () => res(); i.decoding = 'async'; i.src = src; IMG[n] = i; }); }
+async function loadAll() {
+  META = await (await fetch('g3/meta.json')).json();
+  const jobs = [load('base', 'g3/base.webp')];
+  for (const k in META.layers) jobs.push(load('L_' + k, `g3/L_${k}.webp`));
+  for (const k in META.chars) jobs.push(load('S_' + k, `g3/S_${k}.webp`));
+  await Promise.all(jobs);
+}
 
 // ---------- state
 const now = () => Date.now();
 let g: S.Game = S.deserialize(localStorage.getItem(SAVE_KEY)) ?? S.newGame(now());
+S.refreshDaily(g, now());
 const awayAdded = S.accrue(g, now());
 function save() { try { localStorage.setItem(SAVE_KEY, S.serialize(g)); } catch { /* storage blocked */ } }
 let zoneSel: ZoneKey = 'park';
 
-// ---------- camera / world
-const M = 48, DOGK = 1.7, HUMK = 1.1;
-const parkM = () => 12 + 2 * (g.lv.lawn || 1); // park width in metres grows with the lawn: Lv1 14 m … Lv5 22 m
-const DESK = () => VW >= 900;
+// ---------- world ↔ base image ↔ screen
+const GROUND = .15;                           // lawn top
+const B = (x: number, y: number, z = GROUND): [number, number] => { const a = META.base.aff; return [a.o[0] + a.ex[0] * x + a.ey[0] * y + a.ez[0] * z, a.o[1] + a.ex[1] * x + a.ey[1] * y + a.ez[1] * z]; };
 const cv = document.getElementById('world') as HTMLCanvasElement; const ctx = cv.getContext('2d')!;
 let VW = 0, VH = 0, DPR = 1;
-const cam = { u: .52, v: .56, zoom: .98 };
-const WW = () => parkM() * M * cam.zoom, WH = () => WW() * .86;
-const ox = () => VW / 2 - WW() * cam.u, oy = () => VH * .5 - WH() * cam.v;
-const P = (u: number, v: number): [number, number] => [ox() + WW() * u, oy() + WH() * v];
-const D = (v: number) => .82 + .18 * Math.max(0, Math.min(1, v));
-const px = () => M * cam.zoom;
-function resize() { DPR = Math.min(2, window.devicePixelRatio || 1); VW = cv.clientWidth; VH = cv.clientHeight; cv.width = Math.round(VW * DPR); cv.height = Math.round(VH * DPR); cache = null; }
-
-function E(X: number, Y: number, rx: number, ry: number, c: string, a = 1, x: CanvasRenderingContext2D = ctx) { x.save(); x.globalAlpha = a; x.beginPath(); x.ellipse(X, Y, Math.max(.1, rx), Math.max(.1, ry), 0, 0, 6.283); x.fillStyle = c; x.fill(); x.restore(); }
-function R(s: number) { return () => (s = s * 16807 % 2147483647) / 2147483647; }
-
-// ---------- background: forest floor, path out of the forest, the lawn, and a packed tree ring. Drawn once per zoom.
-const U0 = -.6, U1 = 1.6, V0 = -.55, V1 = 1.85;
-let cache: { c: HTMLCanvasElement; zoom: number; pm: number } | null = null;
-function tree(x: CanvasRenderingContext2D, X: number, Y: number, s: number, pine: boolean, shade: number) {
-  const cols = shade < .33 ? ['#2E5A40', '#3E7050', '#5E9460'] : shade < .66 ? ['#35603F', '#4A7C4C', '#6E9E5C'] : ['#2A5038', '#386446', '#557F52'];
-  E(X + s * .25, Y + 1, s * .75, s * .28, '#1E3424', .35, x);
-  if (pine) {
-    x.fillStyle = '#6B4A32'; x.fillRect(X - s * .08, Y - s * .5, s * .16, s * .5);
-    for (let k = 0; k < 3; k++) { const w = s * (1 - k * .22), yb = Y - s * .35 - k * s * .55; x.beginPath(); x.moveTo(X - w, yb); x.quadraticCurveTo(X, yb + s * .18, X + w, yb); x.lineTo(X, yb - s * .95); x.closePath(); x.fillStyle = cols[0]; x.fill(); x.strokeStyle = 'rgba(20,40,28,.45)'; x.lineWidth = 1.2; x.stroke();
-      x.beginPath(); x.moveTo(X - w * .15, yb - s * .1); x.lineTo(X, yb - s * .9); x.lineTo(X - w * .65, yb - s * .02); x.closePath(); x.fillStyle = cols[2]; x.globalAlpha = .55; x.fill(); x.globalAlpha = 1; }
-  } else {
-    x.fillStyle = '#6B4A32'; x.fillRect(X - s * .09, Y - s * .6, s * .18, s * .6);
-    const bl = [[0, -1.25, .75], [-.55, -1.0, .55], [.55, -1.0, .55], [-.25, -1.65, .55], [.3, -1.6, .5]];
-    bl.forEach(b => E(X + b[0] * s, Y + b[1] * s, b[2] * s, b[2] * s * .9, cols[0], 1, x));
-    bl.forEach(b => { x.beginPath(); x.ellipse(X + b[0] * s, Y + b[1] * s, b[2] * s, b[2] * s * .9, 0, 0, 6.283); x.strokeStyle = 'rgba(20,40,28,.35)'; x.lineWidth = 1.1; x.stroke(); });
-    bl.forEach(b => E(X + (b[0] - .12) * s, Y + (b[1] - .15) * s, b[2] * s * .62, b[2] * s * .48, cols[1], 1, x));
-    bl.slice(3).forEach(b => E(X + (b[0] - .18) * s, Y + (b[1] - .25) * s, b[2] * s * .35, b[2] * s * .25, cols[2], .8, x));
-  }
+const cam = { x: 1368, y: 1800, s: .4 };     // centre in base pixels, screen px per base px
+const DESK = () => VW >= 900;
+const SC = (bx: number, by: number): [number, number] => [(bx - cam.x) * cam.s + VW / 2, (by - cam.y) * cam.s + VH / 2];
+const W2S = (x: number, y: number, z = GROUND) => { const [bx, by] = B(x, y, z); return SC(bx, by); };
+function resize() { DPR = Math.min(2, window.devicePixelRatio || 1); VW = cv.clientWidth; VH = cv.clientHeight; cv.width = Math.round(VW * DPR); cv.height = Math.round(VH * DPR); }
+const sMin = () => Math.max(VW / 2736, VH / 3816) * 1.02, sMax = 1.1;
+function clampCam() {
+  cam.s = Math.max(sMin(), Math.min(sMax, cam.s));
+  const hw = VW / 2 / cam.s, hh = VH / 2 / cam.s; cam.x = Math.max(hw, Math.min(2736 - hw, cam.x)); cam.y = Math.max(hh, Math.min(3816 - hh, cam.y));
 }
-function buildCache() {
-  const pm = parkM(), z = cam.zoom, ww = pm * M * z, wh = ww * .86; const W = ww * (U1 - U0), H = wh * (V1 - V0); const k = Math.min(DPR, 2600 / Math.max(W, H) * 1.2, 2);
-  const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k); const x = c.getContext('2d')!; x.scale(k, k);
-  const Q = (u: number, v: number): [number, number] => [(u - U0) * ww, (v - V0) * wh];
-  const gr = x.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#4E7044'); gr.addColorStop(1, '#5C8048'); x.fillStyle = gr; x.fillRect(0, 0, W, H);
-  const r = R(11); for (let i = 0; i < 700; i++) E(r() * W, r() * H, (8 + r() * 24) * z, (4 + r() * 9) * z, r() < .5 ? '#6A8E50' : '#43633C', .35, x);
-  const [gx, gy] = Q(.5, .99); x.lineCap = 'round'; x.strokeStyle = '#C9A47A'; x.lineWidth = 40 * z; x.beginPath(); x.moveTo(gx, gy - 10); x.quadraticCurveTo(gx + 20 * z, gy + 120 * z, gx - 40 * z, H); x.stroke(); x.strokeStyle = '#E2C59C'; x.lineWidth = 32 * z; x.stroke();
-  const [cx, cy] = Q(.5, .5), rx = ww * .485, ry = wh * .485; E(cx, cy + 5, rx + 8, ry + 8, '#36522F', .45, x);
-  x.save(); x.beginPath(); x.ellipse(cx, cy, rx, ry, 0, 0, 6.283); x.clip(); const m = IMG.map; if (m && m.width) { const s = .03 * m.width; const [mx, my] = Q(0, 0); x.drawImage(m, s, s, m.width - 2 * s, m.height - 2 * s, mx, my, ww, wh); }
-  const lg = x.createLinearGradient(cx - rx, cy - ry, cx + rx, cy + ry); lg.addColorStop(0, 'rgba(255,244,200,.22)'); lg.addColorStop(1, 'rgba(40,70,50,.14)'); x.fillStyle = lg; x.fillRect(cx - rx, cy - ry, rx * 2, ry * 2); x.restore();
-  const rt = R(77); const trees: [number, number, number, boolean, number][] = [];
-  const su = .055 * 16 / pm, sv = .05 * 16 / pm;
-  for (let v = V0 + .1; v < V1; v += sv) for (let u = U0; u < U1; u += su) {
-    const uu = u + (rt() - .5) * su * .7, vv = v + (rt() - .5) * sv * .6; const pine = rt() < .45, size = (pine ? 20 : 24) + rt() * 12, shade = rt();
-    const du = (uu - .5) / (.5 + .5 / pm), dv = (vv - .5) / (.5 + .5 / pm); if (du * du + dv * dv < 1) continue;
-    if (Math.abs(uu - .5 + .05 * (vv - 1)) < 1.2 / pm && vv > .95) continue;
-    trees.push([uu, vv, size, pine, shade]);
-  }
-  trees.sort((a, b) => a[1] - b[1]).forEach(t => { const [X, Y] = Q(t[0], t[1]); tree(x, X, Y, t[2] * z * D(Math.min(1, t[1])), t[3], t[4]); });
-  cache = { c, zoom: z, pm };
-}
-let zoomIdle = 0;
+function focusWorld(x: number, y: number) { const [bx, by] = B(x, y); cam.x = bx; cam.y = by; clampCam(); }
 
-// ---------- sprites + hit areas
-type Hit = { kind: string; id: string; x: number; y: number; w: number; h: number };
-let hits: Hit[] = [];
-function sprite(n: string, u: number, v: number, heightPx: number, flip = false, sh = .3, lift = 0, hit?: { kind: string; id: string }) {
-  const im = IMG[n]; if (!im || !im.width) return;
-  const [X, Y] = P(u, v); const h = heightPx, w = h * im.width / im.height;
-  if (X + w < -40 || X - w > VW + 40 || Y < -60 || Y - h > VH + 60) return;
-  E(X, Y - 1, w * .4, Math.max(2, w * .08), '#2E4A28', sh);
-  ctx.save(); ctx.translate(X, Y - lift); if (flip) ctx.scale(-1, 1); ctx.drawImage(im, -w / 2, -h, w, h); ctx.restore();
-  if (hit) hits.push({ ...hit, x: X - w / 2, y: Y - h - lift, w, h: h + 6 });
-}
-const H = (m: number, v: number) => m * px() * D(v);
-function dogSprite(k: DogKey, pose: Pose, u: number, v: number, flip: boolean, lift = 0, id?: string) {
-  const ref = IMG[`${k}_walk1`], im = IMG[`${k}_${pose}`]; if (!ref || !im || !ref.height) return;
-  sprite(`${k}_${pose}`, u, v, im.height * (DOGS[k].heightM * px() * D(v) * DOGK / ref.height), flip, .3, lift, id ? { kind: 'dog', id } : undefined);
+// ---------- park area: inner circle + unlocked slices
+const ang = (x: number, y: number) => (Math.atan2(y - PARK_CENTER.y, x - PARK_CENTER.x) * 180 / Math.PI + 360) % 360;
+const inSlice = (a: number, a0: number, a1: number) => a0 <= a1 ? a >= a0 && a < a1 : a >= a0 || a < a1;
+function sectorAt(x: number, y: number) { const a = ang(x, y); return SECTORS.find(s => inSlice(a, s.a0, s.a1))!; }
+function walkable(x: number, y: number) {
+  const r = Math.hypot(x - PARK_CENTER.x, y - PARK_CENTER.y);
+  if (r > OUTER_R) return Math.abs(x) < 1.1 && y < 0 && y > -17.5;   // path to the gate
+  if (r <= INNER_R) return true;
+  return sectorAt(x, y).lv <= g.park;
 }
 
-// ---------- agents (dogs + their owners). Visual only; the sim just counts visits.
-interface Agent { id: string; k: DogKey; u: number; v: number; tu: number; tv: number; pose: Pose; flip: boolean; wait: number; mode: string; gone: boolean; phase: number; since: number }
-interface Person { k: DogKey; u: number; v: number; tu: number; tv: number; flip: boolean; phase: number; mode: string; gone: boolean }
-const dogs = new Map<DogKey, Agent>(); const people = new Map<DogKey, Person>();
-const CTR = { u: .5, v: .47 };
+// ---------- what is placed in the park, from item levels
+interface Placed { layer: string; key: string; flat?: boolean }
+function placed(): Placed[] {
+  const L = g.lv, out: Placed[] = []; const add = (layer: string, key: string, flat = false) => { if (META.layers[layer]) out.push({ layer, key, flat }); };
+  if (L.water) add('water', 'water');
+  const sideL = L.bench >= 1, shL = L.shade >= 1, sideR = L.bench >= 2, shR = L.shade >= 2;
+  if (sideL || shL) add(sideL && shL ? 'seatL_bs' : sideL ? 'seatL_b' : 'seatL_s', sideL ? 'bench' : 'shade');
+  if (sideR || shR) add(sideR && shR ? 'seatR_bs' : sideR ? 'seatR_b' : 'seatR_s', sideR ? 'bench' : 'shade');
+  if (L.quiet) add('quiet', 'quiet');
+  if (g.park >= 2 && L.seats) { add('entry0', 'seats'); add('entry1', 'seats'); if (L.seats >= 2) { add('entry2', 'seats'); add('entry3', 'seats'); } }
+  if (L.hurdle) { add('hurdle2', 'hurdle'); if (L.hurdle >= 2 && g.park >= 3) add('hurdle1', 'hurdle'); }
+  for (const k of ['aframe', 'weave', 'tire', 'tunnel', 'clean', 'bath', 'sitter']) if (L[k]) add(k, k);
+  for (const k of ['mud', 'pool', 'toys']) if (L[k]) add(k, k, true);
+  if (g.cafe) add(S.zoneLevel(g, 'cafe') >= 3 ? 'cafe' : 'cart', 'cafe');
+  return out;
+}
+// where each not-yet-built thing would stand (shown as a plot you can tap)
+const PLOT_LAYER: Record<string, string> = { water: 'water', bench: 'seatL_b', shade: 'seatL_s', quiet: 'quiet', seats: 'entry0', hurdle: 'hurdle2', aframe: 'aframe', weave: 'weave', tire: 'tire', tunnel: 'tunnel', clean: 'clean', bath: 'bath', sitter: 'sitter', mud: 'mud', pool: 'pool', toys: 'water' };
+const BLOCK_R: Record<string, number> = { clean: 2.4, bath: 2.6, sitter: 2.6, cafe: 2.4, cart: 1.4, pool: 2.6, mud: 2.2, quiet: 1.8, water: .9, tunnel: 1.2, aframe: 1.2, weave: 1.4, tire: .9, hurdle1: .8, hurdle2: .8 };
+function blockers() { const b: [number, number, number][] = []; for (const p of placed()) { const r = BLOCK_R[p.layer]; if (r) { const m = META.layers[p.layer]; b.push([m.wx, m.wy, r]); } } return b; }
+let BLK: [number, number, number][] = [];
+const free = (x: number, y: number) => walkable(x, y) && !BLK.some(([bx, by, r]) => Math.hypot(x - bx, y - by) < r);
+
+// seats owners can use: world position + facing
+interface Seat { x: number; y: number; flip: boolean; taken: string | null; need: () => boolean }
+const SEATS: Seat[] = [
+  { x: -3.46, y: .56, flip: false, taken: null, need: () => g.lv.bench >= 1 },
+  { x: 3.46, y: .56, flip: true, taken: null, need: () => g.lv.bench >= 2 },
+  { x: -2.56, y: -10.2, flip: false, taken: null, need: () => g.park >= 2 && g.lv.seats >= 1 },
+  { x: 2.56, y: -10.2, flip: true, taken: null, need: () => g.park >= 2 && g.lv.seats >= 1 },
+  { x: -2.56, y: -13.6, flip: false, taken: null, need: () => g.park >= 2 && g.lv.seats >= 2 },
+  { x: 2.56, y: -13.6, flip: true, taken: null, need: () => g.park >= 2 && g.lv.seats >= 2 },
+];
+
+// ---------- agents
 let rs = 7; const rnd = () => (rs = rs * 16807 % 2147483647) / 2147483647;
-function inLawn(u: number, v: number) { const du = (u - CTR.u) / .4, dv = (v - CTR.v) / .42; return du * du + dv * dv <= 1; }
-function pickTarget(a: Agent) {
-  const st = DOGS[a.k].style;
-  if (st === 'ball') { a.mode = 'run'; a.tu = a.tu > .5 ? .36 : .64; a.tv = .4 + rnd() * .14; return; }
-  if (st === 'quiet') { a.mode = 'walk'; a.tu = .22 + rnd() * .04; a.tv = .3 + rnd() * .04; return; }
-  if (st === 'edge') { const ang = rnd() * 6.283; a.mode = 'walk'; a.tu = CTR.u + Math.cos(ang) * .36; a.tv = CTR.v + Math.sin(ang) * .38; return; }
-  for (let i = 0; i < 20; i++) { const u = .25 + rnd() * .5, v = .3 + rnd() * .45; if (inLawn(u, v)) { a.tu = u; a.tv = v; break; } }
-  a.mode = 'walk';
+type DogPose = 'stand' | 'walkA' | 'walkB' | 'run' | 'sniff' | 'sleep';
+interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number] }
+interface Owner { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'stand' | 'sit' | 'leave'; act: 'follow' | 'sit' | 'play' | 'cafe' | 'leave'; until: number; flip: boolean; phase: number; seat: Seat | null }
+const dogs = new Map<DogKey, Dog>(); const owners = new Map<DogKey, Owner>();
+const GATE: [number, number] = [0, -16.9];
+function randomFree(cx = 0, cy = .56, r = OUTER_R): [number, number] {
+  for (let i = 0; i < 60; i++) { const a = rnd() * 6.283, d = Math.sqrt(rnd()) * r; const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d; if (free(x, y)) return [x, y]; }
+  return [rnd() * 6 - 3, rnd() * 6 - 2];
 }
-function ownerSpot(): [number, number] {
-  const spots: [number, number][] = [[.3, .86], [.24, .82], [.42, .9], [.6, .9]];
-  if (g.cafe) spots.push([.62, .82], [.66, .78]); if (g.lv.bench) spots.push([.79, .6], [.27, .84]);
-  const s = spots[Math.floor(rnd() * spots.length)]; return [s[0] + (rnd() - .5) * .03, s[1] + (rnd() - .5) * .02];
+function itemSpot(key: string): [number, number] | null {
+  const p = placed().find(q => q.key === key); if (!p) return null; const m = META.layers[p.layer];
+  for (let i = 0; i < 20; i++) { const a = rnd() * 6.283, d = (BLOCK_R[p.layer] ?? 1) + .5 + rnd() * 1.2; const x = m.wx + Math.cos(a) * d, y = m.wy + Math.sin(a) * d; if (free(x, y)) return [x, y]; }
+  return null;
 }
-function arrive(k: DogKey, count = true) {
-  dogs.set(k, { id: k, k, u: .5, v: 1.02, tu: .5, tv: .88, pose: 'walk1', flip: false, wait: 0, mode: 'walk', gone: false, phase: rnd() * 6, since: performance.now() });
-  const [su, sv] = ownerSpot(); people.set(k, { k, u: .53, v: 1.04, tu: su, tv: sv, flip: false, phase: rnd() * 6, mode: 'walk', gone: false });
+function planDog(d: Dog) {
+  const prof = DOGS[d.k]; const like = prof.likeItem && g.lv[prof.likeItem] ? itemSpot(prof.likeItem) : null;
+  const r = rnd();
+  if (like && r < .35) { [d.tx, d.ty] = like; d.mode = prof.style === 'ball' ? 'run' : 'walk'; d.around = like; d.loops = 2 + Math.floor(rnd() * 3); return; }
+  if (prof.style === 'quiet') { const q = itemSpot('quiet') ?? itemSpot('bench'); if (q) { [d.tx, d.ty] = q; d.mode = 'walk'; return; } }
+  if (prof.style === 'edge') { for (let i = 0; i < 20; i++) { const a = rnd() * 6.283, rr = 6.4 + rnd() * 2.4; const x = Math.cos(a) * rr, y = .56 + Math.sin(a) * rr; if (free(x, y)) { d.tx = x; d.ty = y; break; } } d.mode = 'walk'; return; }
+  [d.tx, d.ty] = randomFree(); d.mode = prof.style === 'ball' && rnd() < .6 ? 'run' : 'walk';
+}
+function arrive(k: DogKey, count = true, inside = false) {
+  const [x, y] = inside ? randomFree(0, .56, 9) : GATE;
+  const d: Dog = { k, x, y, tx: 0, ty: -8, mode: 'walk', pose: 'walkA', wait: 0, flip: false, phase: rnd() * 6, since: performance.now(), loops: 0 };
+  if (inside) planDog(d); dogs.set(k, d);
+  owners.set(k, { k, x: x + .6, y: y - .4, tx: x, ty: y, mode: 'walk', act: 'follow', until: performance.now() + 8000, flip: false, phase: rnd() * 6, seat: null });
   if (count) { S.visit(g, k); save(); }
 }
-function leave(k: DogKey) { const a = dogs.get(k), p = people.get(k); if (a) { a.mode = 'leave'; a.tu = .5; a.tv = 1.08; a.wait = 0; } if (p) { p.mode = 'walk'; p.tu = .53; p.tv = 1.1; } }
-let nextChange = performance.now() + 4000;
+function leave(k: DogKey) {
+  const d = dogs.get(k), o = owners.get(k); if (d) { d.mode = 'leave'; d.tx = GATE[0]; d.ty = GATE[1] - 1; d.wait = 0; }
+  if (o) { if (o.seat) o.seat.taken = null; o.seat = null; o.act = 'leave'; o.tx = GATE[0] + .5; o.ty = GATE[1] - 1; }
+}
+let nextChange = performance.now() + 3000;
 function manageVisitors(t: number) {
   const present = [...dogs.values()].filter(a => a.mode !== 'leave').map(a => a.k);
-  if (present.length < S.capacity(g) && t > nextChange - 3000) { const k = S.nextVisitor(g, [...dogs.keys()]); if (k) { arrive(k); nextChange = t + 6000 + rnd() * 6000; } return; }
-  if (t > nextChange && present.length) { const old = present.map(k => dogs.get(k)!).filter(a => t - a.since > 25000); if (old.length) leave(old[Math.floor(rnd() * old.length)].k); nextChange = t + 20000 + rnd() * 20000; }
+  if (present.length < S.capacity(g) && t > nextChange - 2500) { const k = S.nextVisitor(g, [...dogs.keys()]); if (k) { arrive(k); nextChange = t + 5000 + rnd() * 5000; } return; }
+  if (t > nextChange && present.length) { const old = present.map(k => dogs.get(k)!).filter(a => t - a.since > 45000); if (old.length) leave(old[Math.floor(rnd() * old.length)].k); nextChange = t + 25000 + rnd() * 20000; }
 }
-function moveAll(dt: number) {
-  for (const a of dogs.values()) {
-    a.phase += dt * 6;
-    if (a.wait > 0) { a.wait -= dt; continue; }
-    const sp = a.mode === 'run' ? .12 : a.mode === 'leave' ? .07 : .045; const du = a.tu - a.u, dv = a.tv - a.v, dist = Math.hypot(du, dv);
-    if (dist < .006) {
-      if (a.mode === 'leave') { a.gone = true; continue; }
-      const st = DOGS[a.k].style;
-      if (st === 'quiet') { a.pose = 'sleep'; a.wait = 8 + rnd() * 6; } else if (st === 'edge') { a.pose = 'sniff'; a.wait = 2 + rnd() * 2; } else if (st === 'ball') a.wait = .2;
-      else { const r = rnd(); a.pose = r < .3 ? 'sniff' : r < .45 ? 'sleep' : 'walk1'; a.wait = r < .45 ? 3 + rnd() * 3 : .5; }
-      pickTarget(a); continue;
+function planOwner(o: Owner, t: number) {
+  const d = dogs.get(o.k); const r = rnd();
+  if (o.seat) { o.seat.taken = null; o.seat = null; }
+  const seats = SEATS.filter(s => s.need() && !s.taken);
+  if (seats.length && r < .35) { const s = seats[Math.floor(rnd() * seats.length)]; s.taken = o.k; o.seat = s; o.act = 'sit'; o.tx = s.x; o.ty = s.y; o.until = t + 15000 + rnd() * 20000; S.track(g, 'd_sit'); return; }
+  if (d && r < .6) { o.act = 'play'; o.until = t + 8000 + rnd() * 6000; return; }
+  if (g.cafe && r < .72) { const m = META.layers[S.zoneLevel(g, 'cafe') >= 3 ? 'cafe' : 'cart']; const a = Math.atan2(m.wy - .56, m.wx); o.tx = m.wx - Math.cos(a) * 2.8; o.ty = m.wy - Math.sin(a) * 2.8; o.act = 'cafe'; o.until = t + 9000 + rnd() * 8000; return; }
+  o.act = 'follow'; o.until = t + 10000 + rnd() * 10000;
+}
+function step(p: { x: number; y: number; tx: number; ty: number; flip: boolean }, speed: number, dt: number) {
+  const dx = p.tx - p.x, dy = p.ty - p.y, dist = Math.hypot(dx, dy); if (dist < .05) return true;
+  const s = Math.min(dist, speed * dt); const nx = p.x + dx / dist * s, ny = p.y + dy / dist * s;
+  if (!BLK.some(([bx, by, r]) => Math.hypot(nx - bx, ny - by) < r * .85) || !BLK.some(([bx, by, r]) => Math.hypot(p.x - bx, p.y - by) >= r * .85)) { p.x = nx; p.y = ny; }
+  else { // slide around the obstacle
+    const ox = p.x - dy / dist * s, oy = p.y + dx / dist * s; if (!BLK.some(([bx, by, r]) => Math.hypot(ox - bx, oy - by) < r * .85)) { p.x = ox; p.y = oy; } else { p.tx = p.x; p.ty = p.y; return true; }
+  }
+  if (Math.abs(dx) > .02) p.flip = dx < 0; return false;
+}
+function moveAll(dt: number, t: number) {
+  for (const d of dogs.values()) {
+    d.phase += dt * (d.mode === 'run' ? 9 : 6);
+    if (d.wait > 0) { d.wait -= dt; continue; }
+    const arrived = step(d, d.mode === 'run' ? 3.6 : d.mode === 'leave' ? 2.2 : 1.4, dt);
+    if (!arrived) { d.pose = d.mode === 'run' ? 'run' : (Math.floor(d.phase) % 2 ? 'walkB' : 'walkA'); continue; }
+    if (d.mode === 'leave') { dogs.delete(d.k); continue; }
+    if (d.around && d.loops > 0) { d.loops--; const [cx, cy] = d.around; const a = rnd() * 6.283; const x = cx + Math.cos(a) * 1.6, y = cy + Math.sin(a) * 1.2; if (free(x, y)) { d.tx = x; d.ty = y; } continue; }
+    d.around = undefined;
+    const st = DOGS[d.k].style, r = rnd();
+    if (st === 'quiet' && r < .6) { d.pose = 'sleep'; d.wait = 7 + rnd() * 7; }
+    else if (st === 'edge' && r < .7) { d.pose = 'sniff'; d.wait = 2 + rnd() * 2; }
+    else if (r < .3) { d.pose = 'sniff'; d.wait = 1.5 + rnd() * 2; }
+    else if (r < .42) { d.pose = 'sleep'; d.wait = 4 + rnd() * 5; }
+    else { d.pose = 'stand'; d.wait = .6 + rnd() * 1.5; }
+    d.mode = 'rest'; planDog(d);
+  }
+  for (const o of owners.values()) {
+    o.phase += dt * (o.mode === 'run' ? 8 : 5);
+    const d = dogs.get(o.k);
+    if (o.act === 'leave') { o.mode = 'walk'; if (step(o, 1.6, dt) && !d) owners.delete(o.k); continue; }
+    if (t > o.until) planOwner(o, t);
+    if (o.act === 'follow' || o.act === 'play') {
+      if (d) { const far = Math.hypot(d.x - o.x, d.y - o.y); if (far > (o.act === 'play' ? 1 : 2.4)) { o.tx = d.x + (o.x < d.x ? -.8 : .8); o.ty = d.y + .3; } else { o.tx = o.x; o.ty = o.y; } }
+      const run = o.act === 'play' && d?.mode === 'run';
+      const done = step(o, run ? 3.2 : 1.3, dt); o.mode = done ? 'stand' : run ? 'run' : 'walk'; if (done && d) o.flip = d.x < o.x;
+      continue;
     }
-    const step = Math.min(dist, sp * dt); a.u += du / dist * step; a.v += dv / dist * step * 1.15; a.flip = du < 0;
-    a.pose = a.mode === 'run' ? 'run' : (Math.floor(a.phase) % 2 ? 'walk2' : 'walk1');
+    const done = step(o, 1.3, dt);
+    if (!done) { o.mode = 'walk'; continue; }
+    if (o.act === 'sit' && o.seat) { o.x = o.seat.x; o.y = o.seat.y; o.mode = 'sit'; o.flip = o.seat.flip; }
+    else { o.mode = 'stand'; if (d) o.flip = d.x < o.x; }
   }
-  for (const p of people.values()) {
-    p.phase += dt * 5; const du = p.tu - p.u, dv = p.tv - p.v, dist = Math.hypot(du, dv);
-    if (dist < .005) { if (p.tv > 1.05) p.gone = true; p.mode = 'stand'; const d = dogs.get(p.k); if (d) p.flip = d.u < p.u; continue; }
-    p.mode = 'walk'; const step = Math.min(dist, .05 * dt); p.u += du / dist * step; p.v += dv / dist * step * 1.15; p.flip = du < 0;
-  }
-  for (const [k, a] of dogs) if (a.gone) dogs.delete(k);
-  for (const [k, p] of people) if (p.gone && !dogs.has(k)) people.delete(k);
 }
 
 // ---------- draw
 let lastT = performance.now(), lastAccrue = 0;
+type Hit = { kind: string; id: string; x: number; y: number; w: number; h: number };
+let hits: Hit[] = [];
 function frame(t: number) {
   const dt = Math.min(.1, (t - lastT) / 1000); lastT = t;
   if (t - lastAccrue > 250) { S.accrue(g, now()); lastAccrue = t; }
-  manageVisitors(t); moveAll(dt); draw(t); updateHud(t);
+  manageVisitors(t); moveAll(dt, t); draw(t); updateHud(t);
   requestAnimationFrame(frame);
+}
+function drawLayer(name: string) {
+  const m = META.layers[name], im = IMG['L_' + name]; if (!m || !im?.width) return;
+  const [X, Y] = SC(m.x, m.y); const w = m.w * cam.s, h = m.h * cam.s; if (X > VW || Y > VH || X + w < 0 || Y + h < 0) return;
+  ctx.drawImage(im, X, Y, w, h);
+}
+function drawChar(key: string, pose: string, x: number, y: number, flip: boolean, lift = 0) {
+  const m = META.chars[key], im = IMG['S_' + key]; if (!m || !im?.width) return null;
+  const i = Math.max(0, m.frames.indexOf(pose)); const k = cam.s * .5;    // sprites are 144 px/m, the base 72 px/m
+  const [X, Y] = W2S(x, y); const w = m.fw * k, h = m.fh * k; if (X + w < 0 || X - w > VW || Y + h < 0 || Y - h > VH) return null;
+  ctx.save(); ctx.globalAlpha = .22; ctx.fillStyle = '#23361f'; ctx.beginPath(); ctx.ellipse(X, Y, w * .32, w * .1, 0, 0, 6.283); ctx.fill(); ctx.restore();
+  ctx.save(); ctx.translate(X, Y - lift); if (flip) ctx.scale(-1, 1);
+  ctx.drawImage(im, i * m.fw, 0, m.fw, m.fh, -m.ax * k, -m.ay * k, w, h); ctx.restore();
+  return { x: X - (flip ? w - m.ax * k : m.ax * k), y: Y - m.ay * k - lift, w, h };
+}
+function sectorPath(lv: number) {
+  const s = SECTORS.find(q => q.lv === lv)!; let a0 = s.a0, a1 = s.a1; if (a1 <= a0) a1 += 360;
+  ctx.beginPath(); const N = 28;
+  for (let i = 0; i <= N; i++) { const a = (a0 + (a1 - a0) * i / N) * Math.PI / 180; const [X, Y] = W2S(PARK_CENTER.x + Math.cos(a) * (OUTER_R + .6), PARK_CENTER.y + Math.sin(a) * (OUTER_R + .6)); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }
+  for (let i = N; i >= 0; i--) { const a = (a0 + (a1 - a0) * i / N) * Math.PI / 180; const [X, Y] = W2S(PARK_CENTER.x + Math.cos(a) * INNER_R, PARK_CENTER.y + Math.sin(a) * INNER_R); ctx.lineTo(X, Y); }
+  ctx.closePath(); return s;
 }
 function draw(t: number) {
   hits = []; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  if (!cache || cache.pm !== parkM() || (Math.abs(cache.zoom - cam.zoom) > .02 && !ptrs.size && t - zoomIdle > 150)) buildCache();
-  const c = cache!; const s = cam.zoom / c.zoom; const [bx, by] = P(U0, V0);
   ctx.fillStyle = '#4E7044'; ctx.fillRect(0, 0, VW, VH);
-  ctx.drawImage(c.c, bx, by, (U1 - U0) * c.pm * M * c.zoom * s, (V1 - V0) * c.pm * M * c.zoom * .86 * s);
-  const items: { v: number; f: () => void }[] = []; const add = (v: number, f: () => void) => items.push({ v, f });
-  add(.99, () => { sprite('gateL', .465, .985, H(1.7, .985)); sprite('gateR', .535, .985, H(1.7, .985)); });
-  add(.62, () => sprite('tree', .17, .62, H(4.5, .62), false, .25));
-  if (g.lv.bench) { add(.84, () => sprite('bench', .27, .84, H(.9, .84))); if (g.lv.bench > 1) add(.6, () => sprite('bench', .79, .6, H(.9, .6), true)); }
-  if (g.lv.quiet) { add(.3, () => sprite('bush', .16, .3, H(1.4, .3))); if (g.lv.quiet > 1) add(.24, () => sprite('bush', .27, .24, H(1.2, .24), true)); }
-  if (g.lv.water) add(.7, () => waterBowl(.36, .7));
-  if (g.lv.shade) add(.42, () => umbrella(.74, .42)); if (g.lv.shade > 1) add(.66, () => umbrella(.3, .66));
-  add(.86, () => {
-    if (!g.cafe) { plot(.71, .86); return; }
-    const lv = S.zoneLevel(g, 'cafe'); const big = lv >= 3;
-    sprite(big ? 'kiosk' : 'cart', .71, .86, H(big ? 3.6 : 2.2, .86), !big, .35, 0, { kind: 'zone', id: 'cafe' });
-    const [X, Y] = P(.69, .86), hh = H(big ? 3.6 : 2.2, .86); for (let i = 0; i < 3; i++) { const k = ((t / 1400 + i / 3) % 1); E(X + Math.sin(k * 6 + i) * 4, Y - hh * .95 - k * 22, 3 + k * 5, 3 + k * 4, '#fff', .7 * (1 - k)); }
-  });
-  for (const a of dogs.values()) add(a.v, () => {
-    const lift = a.pose === 'run' ? Math.abs(Math.sin(a.phase * 1.6)) * 5 * cam.zoom : 0; dogSprite(a.k, a.pose, a.u, a.v, a.flip, lift, a.id);
-    if (DOGS[a.k].style === 'ball' && a.mode === 'run') { const bu = a.flip ? a.u - .06 : a.u + .06; const [X, Y] = P(bu, a.v); E(X, Y, 3 * cam.zoom, 1.2 * cam.zoom, '#2E4A28', .3); E(X, Y - (4 + Math.abs(Math.sin(a.phase)) * 7) * cam.zoom, 3.5 * cam.zoom, 3.5 * cam.zoom, '#E9E15C'); }
-  });
-  for (const p of people.values()) add(p.v, () => { const fr = p.mode === 'walk' ? (Math.floor(p.phase) % 2 ? 'b' : 'a') : 's'; sprite(`own${OWNER[p.k]}_${fr}`, p.u, p.v, H(1.6 * HUMK, p.v), p.flip, .25, 0, { kind: 'owner', id: p.k }); });
-  items.sort((a, b) => a.v - b.v).forEach(i => i.f());
-  // tap anywhere on the lawn selects the park zone
-  const [lx, ly] = P(.2, .15); hits.unshift({ kind: 'zone', id: 'park', x: lx, y: ly, w: WW() * .6, h: WH() * .7 });
+  const base = IMG.base; if (base?.width) { const [X, Y] = SC(0, 0); ctx.drawImage(base, X, Y, 2736 * cam.s, 3816 * cam.s); }
+  // locked slices: shaded with a dashed fence and the level that opens them
+  for (const s of SECTORS) {
+    if (s.lv <= g.park) continue;
+    sectorPath(s.lv); ctx.fillStyle = 'rgba(38,58,34,.5)'; ctx.fill(); ctx.save(); ctx.setLineDash([8, 7]); ctx.strokeStyle = 'rgba(255,252,240,.85)'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
+    let a0 = s.a0, a1 = s.a1; if (a1 <= a0) a1 += 360; const am = (a0 + a1) / 2 * Math.PI / 180, rm = (INNER_R + OUTER_R) / 2;
+    const [X, Y] = W2S(PARK_CENTER.x + Math.cos(am) * rm, PARK_CENTER.y + Math.sin(am) * rm);
+    const label = s.lv === g.park + 1 ? `🔒 ขยายสนาม Lv.${s.lv}` : `🔒 Lv.${s.lv}`;
+    ctx.font = '600 13px -apple-system,sans-serif'; const tw = ctx.measureText(label).width + 20;
+    ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.beginPath(); ctx.roundRect(X - tw / 2, Y - 14, tw, 28, 14); ctx.fill();
+    ctx.fillStyle = '#5A5870'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, X, Y + 1);
+    hits.push({ kind: 'expand', id: String(s.lv), x: X - tw / 2, y: Y - 14, w: tw, h: 28 });
+  }
+  const P = placed(); BLK = blockers();
+  P.filter(p => p.flat).forEach(p => drawLayer(p.layer));
+  // empty plots for things you can build now
+  for (const it of ITEMS) {
+    if (it.zone !== 'park' || g.lv[it.key] || (it.needPark ?? 1) > g.park || !PLOT_LAYER[it.key] || it.key === 'toys') continue;
+    const m = META.layers[PLOT_LAYER[it.key]]; const [X, Y] = W2S(m.wx, m.wy); const r = 16 * Math.max(.7, cam.s * 2.2);
+    ctx.save(); ctx.globalAlpha = .9; ctx.setLineDash([5, 5]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.fillStyle = 'rgba(255,248,230,.35)';
+    ctx.beginPath(); ctx.ellipse(X, Y, r * 1.3, r * .6, 0, 0, 6.283); ctx.fill(); ctx.stroke(); ctx.restore();
+    ctx.font = `${Math.round(r)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(it.icon, X, Y - r * .5);
+    hits.push({ kind: 'item', id: it.key, x: X - r * 1.3, y: Y - r * 1.4, w: r * 2.6, h: r * 2 });
+  }
+  if (!g.cafe) { const m = META.layers.cart; const [X, Y] = W2S(m.wx, m.wy); const r = 18 * Math.max(.7, cam.s * 2.2);
+    ctx.save(); ctx.setLineDash([5, 5]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.fillStyle = 'rgba(255,248,230,.4)'; ctx.beginPath(); ctx.ellipse(X, Y, r * 1.5, r * .7, 0, 0, 6.283); ctx.fill(); ctx.stroke(); ctx.restore();
+    ctx.font = `${Math.round(r)}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText('☕', X, Y - r * .5); hits.push({ kind: 'zone', id: 'cafe', x: X - r * 1.5, y: Y - r * 1.5, w: r * 3, h: r * 2.2 }); }
+  // depth-sorted: buildings, dogs, owners (further = larger world y = drawn first)
+  const items: { y: number; f: () => void }[] = [];
+  for (const p of P) if (!p.flat) { const m = META.layers[p.layer]; items.push({ y: m.wy, f: () => { drawLayer(p.layer); const [X, Y] = SC(m.x, m.y); hits.push({ kind: p.key === 'cafe' ? 'zone' : 'item', id: p.key === 'cafe' ? 'cafe' : p.key, x: X, y: Y, w: m.w * cam.s, h: m.h * cam.s }); } }); }
+  for (const d of dogs.values()) items.push({ y: d.y, f: () => { const lift = d.pose === 'run' ? Math.abs(Math.sin(d.phase)) * 6 * cam.s : 0; const r = drawChar(d.k, d.pose, d.x, d.y, d.flip, lift); if (r) hits.push({ kind: 'dog', id: d.k, ...r }); } });
+  for (const o of owners.values()) items.push({ y: o.mode === 'sit' ? o.y - .6 : o.y - .01, f: () => { const pose = o.mode === 'sit' ? 'sit' : o.mode === 'run' ? 'run' : o.mode === 'walk' ? (Math.floor(o.phase) % 2 ? 'walkB' : 'walkA') : 'stand'; const r = drawChar('own_' + o.k, pose, o.x, o.y, o.flip); if (r) hits.push({ kind: 'owner', id: o.k, ...r }); } });
+  items.sort((a, b) => b.y - a.y).forEach(i => i.f());
+  if (g.lv.lights) lights(t);
+  if (g.cafe) steam(t);
   placeOverlays();
 }
-function plot(u: number, v: number) {
-  const [X, Y] = P(u, v), d = D(v); ctx.save(); ctx.fillStyle = 'rgba(160,120,80,.25)'; ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 2; ctx.setLineDash([7, 6]);
-  ctx.beginPath(); ctx.ellipse(X, Y, 1.2 * px() * d, .55 * px() * d, 0, 0, 6.283); ctx.fill(); ctx.stroke(); ctx.restore();
-  hits.push({ kind: 'zone', id: 'cafe', x: X - 1.3 * px(), y: Y - px() * 1.6, w: 2.6 * px(), h: px() * 2.4 });
+function steam(t: number) {
+  const big = S.zoneLevel(g, 'cafe') >= 3; const m = META.layers[big ? 'cafe' : 'cart'];
+  const [X, Y] = W2S(m.wx, m.wy, big ? 4.2 : 3.1); for (let i = 0; i < 3; i++) { const k = (t / 1600 + i / 3) % 1; ctx.save(); ctx.globalAlpha = .55 * (1 - k); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(X + Math.sin(k * 6 + i) * 6 * cam.s * 2, Y - k * 60 * cam.s, (3 + k * 6) * cam.s * 2, 0, 6.283); ctx.fill(); ctx.restore(); }
 }
-function waterBowl(u: number, v: number) { const [X, Y] = P(u, v), s = cam.zoom; E(X, Y, 11 * s, 4 * s, '#2E4A28', .3); E(X, Y - 3 * s, 11 * s, 5 * s, '#6E8FB8'); E(X, Y - 4 * s, 8 * s, 3.2 * s, '#9CCBE6'); E(X - 3 * s, Y - 5 * s, 3 * s, 1 * s, '#fff', .7); }
-function umbrella(u: number, v: number) {
-  const [X, Y] = P(u, v), s = cam.zoom, h = 2.3 * px() * D(v); E(X + 8 * s, Y, 26 * s, 8 * s, '#2E4A28', .28);
-  ctx.fillStyle = '#8A6A4A'; ctx.fillRect(X - 1.5 * s, Y - h, 3 * s, h);
-  for (let i = 0; i < 6; i++) { ctx.beginPath(); const a0 = Math.PI + i * Math.PI / 6, a1 = a0 + Math.PI / 6; ctx.moveTo(X, Y - h - 10 * s); ctx.lineTo(X + Math.cos(a0) * 34 * s, Y - h + 6 * s + Math.sin(a0) * 4 * s); ctx.lineTo(X + Math.cos(a1) * 34 * s, Y - h + 6 * s + Math.sin(a1) * 4 * s); ctx.closePath(); ctx.fillStyle = i % 2 ? '#FFF4E2' : '#E48767'; ctx.fill(); }
+function lights(t: number) {
+  for (let i = 0; i < 48; i++) { const a = i / 48 * 6.283; const [X, Y] = W2S(Math.cos(a) * 8.9, .56 + Math.sin(a) * 8.9, 1.4); const on = .55 + .45 * Math.sin(t / 400 + i);
+    ctx.save(); ctx.globalAlpha = on; ctx.fillStyle = ['#FFE27A', '#FF9C7A', '#9FE3FF', '#C6F08A'][i % 4]; ctx.beginPath(); ctx.arc(X, Y, Math.max(2, 5 * cam.s), 0, 6.283); ctx.fill(); ctx.restore(); }
 }
 
 // ---------- DOM UI
@@ -207,49 +267,55 @@ const rate = (n: number) => '฿' + (Math.round(n * 10) / 10).toLocaleString('en
 function el(html: string) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild as HTMLElement; }
 function toast(msg: string) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout((t as any)._h); (t as any)._h = setTimeout(() => t.classList.remove('on'), 2600); }
 function floatAt(text: string, X: number, Y: number) { const f = el(`<div class="float">${text}</div>`); f.style.left = X + 'px'; f.style.top = (Y - 30) + 'px'; $('#stage').appendChild(f); setTimeout(() => f.remove(), 1200); }
-const COIN_UV: Record<ZoneKey, [number, number]> = { park: [.5, .74], cafe: [.71, .86] };
+const THUMB: Record<string, string> = {};
+function thumb(key: string, pose = 'stand') {
+  const id = key + ':' + pose; if (THUMB[id]) return THUMB[id];
+  const m = META.chars[key], im = IMG['S_' + key]; if (!m || !im?.width) return '';
+  const i = Math.max(0, m.frames.indexOf(pose)); const c = document.createElement('canvas'); c.width = m.fw; c.height = m.fh; c.getContext('2d')!.drawImage(im, i * m.fw, 0, m.fw, m.fh, 0, 0, m.fw, m.fh);
+  return (THUMB[id] = c.toDataURL());
+}
 
 let reviewShow: { k: DogKey; text: string; until: number } | null = null, nextReview = performance.now() + 15000;
+function coinAt(z: ZoneKey): [number, number] {
+  if (z === 'cafe') { const big = S.zoneLevel(g, 'cafe') >= 3; const m = META.layers[big ? 'cafe' : 'cart']; return W2S(m.wx, m.wy, big ? 4.6 : 3.4); }
+  return W2S(0, -1.2, 1.8);
+}
 function placeOverlays() {
   for (const z of ['park', 'cafe'] as ZoneKey[]) {
     const b = $(`#coin-${z}`); const p = Math.floor(g.pending[z]);
     if (p < 1 || (z === 'cafe' && !g.cafe)) { b.style.display = 'none'; continue; }
-    const [u, v] = COIN_UV[z]; const [X, Y] = P(u, v); const hh = z === 'cafe' ? H(S.zoneLevel(g, 'cafe') >= 3 ? 3.6 : 2.2, v) : 0;
-    b.style.display = 'flex'; b.style.left = X + 'px'; b.style.top = (Y - hh - 6) + 'px';
-    const full = g.pending[z] >= S.zoneRate(g, z) * OFFLINE_CAP_MIN * .999; b.classList.toggle('full', full);
-    b.querySelector('b')!.textContent = fmt(p);
+    const [X, Y] = coinAt(z); b.style.display = 'flex'; b.style.left = X + 'px'; b.style.top = Y + 'px';
+    b.classList.toggle('full', g.pending[z] >= S.zoneRate(g, z) * OFFLINE_CAP_MIN * .999); b.querySelector('b')!.textContent = fmt(p);
   }
   const rv = $('#review'); const t = performance.now();
-  if (reviewShow && t < reviewShow.until && people.has(reviewShow.k)) { const p = people.get(reviewShow.k)!; const [X, Y] = P(p.u, p.v); rv.style.display = 'block'; rv.style.left = X + 'px'; rv.style.top = (Y - H(1.6 * HUMK, p.v) - 6) + 'px'; rv.innerHTML = `เจ้าของ ${DOGS[reviewShow.k].name}: “${reviewShow.text}” 😕`; }
-  else { rv.style.display = 'none'; if (t > nextReview) { const bad = S.reviews(g).filter(r => !r.good && people.has(r.who)); if (bad.length) { const r = bad[Math.floor(rnd() * bad.length)]; reviewShow = { k: r.who, text: r.text, until: t + 6000 }; } nextReview = t + 22000; } }
-  if (tipDog) { const a = dogs.get(tipDog as DogKey); const tp = $('#tip'); if (!a) { tp.classList.remove('on'); tipDog = null; } else { const [X, Y] = P(a.u, a.v); tp.style.left = Math.max(90, Math.min(VW - 90, X)) + 'px'; tp.style.top = (Y - DOGS[a.k].heightM * px() * DOGK - 8) + 'px'; } }
+  if (reviewShow && t < reviewShow.until && owners.has(reviewShow.k)) { const o = owners.get(reviewShow.k)!; const [X, Y] = W2S(o.x, o.y, 1.6); rv.style.display = 'block'; rv.style.left = X + 'px'; rv.style.top = Y + 'px'; rv.innerHTML = `${DOGS[reviewShow.k].owner} (เจ้าของ ${DOGS[reviewShow.k].name}): “${reviewShow.text}”`; }
+  else { rv.style.display = 'none'; if (t > nextReview) { const bad = S.reviews(g).filter(r => !r.good && owners.has(r.who)); if (bad.length) { const r = bad[Math.floor(rnd() * bad.length)]; reviewShow = { k: r.who, text: r.text + ' 😕', until: t + 6000 }; } nextReview = t + 22000; } }
+  if (tipDog) { const d = dogs.get(tipDog); const tp = $('#tip'); if (!d) { tp.classList.remove('on'); tipDog = null; } else { const [X, Y] = W2S(d.x, d.y, .9); tp.style.left = Math.max(90, Math.min(VW - 90, X)) + 'px'; tp.style.top = Y + 'px'; } }
 }
-
 function updateHud(t: number) {
   $('#money').textContent = fmt(g.money);
   $('#rate').textContent = `+${rate(S.totalRate(g))}/นาที`;
   $('#sat').textContent = String(S.satisfaction(g));
   $('#count').textContent = String([...dogs.values()].filter(a => a.mode !== 'leave').length);
-  $('#dot-todo').style.display = S.openTodos(g).some(td => S.todoDoneNow(g, td.id)) ? 'block' : 'none';
+  const dailyReady = g.daily.ids.some(id => !g.daily.claimed.includes(id) && S.dailyDone(g, id));
+  $('#dot-todo').style.display = dailyReady || S.openTodos(g).some(td => S.todoDoneNow(g, td.id)) ? 'block' : 'none';
   $('#dot-story').style.display = S.storyReady(g, now()) ? 'block' : 'none';
-  if (Math.floor(t / 500) !== Math.floor((t - 16) / 500)) { zoneBar(); if (sheetKind) refreshSheet(true); }
-}
-function cheapest(z: ZoneKey) {
-  return S.zoneItems(z).filter(i => !S.canUpgrade(g, i.key) || (S.canUpgrade(g, i.key) || '').startsWith('เงินไม่พอ')).sort((a, b) => S.itemCost(a, g.lv[a.key]) - S.itemCost(b, g.lv[b.key]))[0];
+  if (Math.floor(t / 500) !== Math.floor((t - 16) / 500)) { S.refreshDaily(g, now()); zoneBar(); if (sheetKind) refreshSheet(true); }
 }
 let lastZb = '';
 function setZb(h: string) { if (h !== lastZb) { lastZb = h; $('#zbar').innerHTML = h; } }
 function zoneBar() {
-  const z = zoneSel;
-  if (z === 'cafe' && !g.cafe) {
-    const short = CAFE_BUILD - g.money;
-    setZb(`<div class="th"><img src="img/cart.png"></div><div class="mid"><b>คาเฟ่เจ้าของ</b>สร้างแล้วได้ <em>+${rate(S.itemIncome(S.item('brew'), 1))}/นาที</em></div><button class="btn" data-act="build" ${short > 0 ? 'disabled' : ''}>${short > 0 ? `ขาด<small>${fmt(short)}</small>` : `สร้าง<small>${fmt(CAFE_BUILD)}</small>`}</button>`);
-    return;
+  if (!g.cafe) { const short = CAFE_BUILD - g.money;
+    setZb(`<div class="th"><span class="emo">☕</span></div><div class="mid"><b>คาเฟ่เจ้าของ</b>สร้างแล้วได้ <em>+${rate(S.itemIncome(S.item('brew'), 1))}/นาที</em></div><button class="btn" data-act="build" ${short > 0 ? 'disabled' : ''}>${short > 0 ? `ขาด<small>${fmt(short)}</small>` : `สร้าง<small>${fmt(CAFE_BUILD)}</small>`}</button>`); return; }
+  // suggest the cheapest next step: an item or the park expansion
+  const cands = ITEMS.filter(i => { const e = S.canUpgrade(g, i.key); return !e || e.startsWith('เงินไม่พอ'); }).map(i => ({ k: i.key, c: S.itemCost(i, g.lv[i.key]), i }));
+  const exp = g.park < PARK_MAX ? S.parkCost(g) : Infinity; const best = cands.sort((a, b) => a.c - b.c)[0];
+  if (exp <= (best?.c ?? Infinity) * 1.6 || !best) {
+    if (exp === Infinity) { setZb(`<div class="th"><span class="emo">🌳</span></div><div class="mid"><b>สนาม Lv.${g.park} · ใหญ่สุดแล้ว</b>รายได้ <em>+${rate(S.totalRate(g))}/นาที</em></div><button class="btn g" data-act="zone:park">ดูของ</button>`); return; }
+    const ok = g.money >= exp; setZb(`<div class="th"><span class="emo">🌳</span></div><div class="mid"><b>ขยายสนามเป็น Lv.${g.park + 1}</b>${PARK_UNLOCK[g.park + 1].split(' · ').slice(0, 2).join(' · ')}</div><button class="btn" data-act="expand" ${ok ? '' : 'data-dim="1"'}>ขยาย<small>${fmt(exp)}</small></button>`); return;
   }
-  const it = cheapest(z); const lv = S.zoneLevel(g, z);
-  const thumb = z === 'cafe' ? `<img src="img/${lv >= 3 ? 'kiosk' : 'cart'}.png">` : `<span class="emo">🌳</span>`;
-  const up = it ? (() => { const c = S.itemCost(it, g.lv[it.key]); const ok = g.money >= c; return `<button class="btn" data-act="zone:${z}" ${ok ? '' : 'data-dim="1"'}>${it.icon} อัป<small>${fmt(c)}</small></button>`; })() : `<button class="btn g" data-act="zone:${z}">ดูโซน</button>`;
-  setZb(`<div class="th" data-act="zone:${z}">${thumb}</div><div class="mid" data-act="zone:${z}"><b>${ZONES[z].name} · Lv.${lv}</b>ตอนนี้ <em>+${rate(S.zoneRate(g, z))}/นาที</em>${it ? ` · ${it.name} +${rate(S.itemIncome(it, g.lv[it.key] + 1) - S.itemIncome(it, g.lv[it.key]))}` : ''}</div>${up}`);
+  const ok = g.money >= best.c; const z = best.i.zone;
+  setZb(`<div class="th" data-act="zone:${z}"><span class="emo">${best.i.icon}</span></div><div class="mid" data-act="zone:${z}"><b>${best.i.name} ${g.lv[best.k] ? `Lv.${g.lv[best.k] + 1}` : 'ใหม่'}</b>+${rate(S.itemIncome(best.i, g.lv[best.k] + 1) - S.itemIncome(best.i, g.lv[best.k]))}/นาที · ${ZONES[z].name}</div><button class="btn" data-act="up:${best.k}" ${ok ? '' : 'data-dim="1"'}>${g.lv[best.k] ? 'อัป' : 'ซื้อ'}<small>${fmt(best.c)}</small></button>`);
 }
 
 // ---------- sheets
@@ -260,83 +326,102 @@ let lastHtml = '';
 function refreshSheet(soft = false) {
   if (!sheetKind) return; let h = '';
   if (sheetKind.startsWith('zone:')) h = zoneSheet(sheetKind.slice(5) as ZoneKey);
-  else if (sheetKind === 'zones') h = zonesSheet(); else if (sheetKind === 'todo') h = todoSheet(); else if (sheetKind === 'dogs') h = dogsSheet();
+  else if (sheetKind === 'zones') h = zonesSheet(); else if (sheetKind === 'todo') h = todoSheet(); else if (sheetKind === 'dogs') h = dogsSheet(); else if (sheetKind === 'expand') h = expandSheet();
   if (soft && h === lastHtml) return; lastHtml = h; $('#sheet-body').innerHTML = h;
 }
 function lvBar(L: number, max: number) { return `<span class="lv">${Array.from({ length: max }, (_, i) => `<i class="${i < L ? 'f' : ''}"></i>`).join('')}</span>`; }
-function zoneSheet(z: ZoneKey) {
-  if (z === 'cafe' && !g.cafe) { const short = CAFE_BUILD - g.money; return `<h3>คาเฟ่เจ้าของ</h3><div class="sub">เจ้าของนั่งจิบกาแฟระหว่างรอหมาเล่น</div><div class="tot"><span>สร้างแล้วได้</span><b>+${rate(S.itemIncome(S.item('brew'), 1))}/นาที</b></div><button class="btn p wide" data-act="build" ${short > 0 ? 'disabled' : ''}>${short > 0 ? `ขาดอีก ${fmt(short)}` : `สร้างคาเฟ่ ${fmt(CAFE_BUILD)}`}</button>`; }
-  const rows = S.zoneItems(z).map(it => {
-    const L = g.lv[it.key]; const err = S.canUpgrade(g, it.key); const c = L < it.max ? S.itemCost(it, L) : 0;
-    const gain = L < it.max ? S.itemIncome(it, L + 1) - S.itemIncome(it, L) : 0; const satGain = L < it.max ? it.sat[L] ?? 0 : 0;
-    const locked = err && err.startsWith('ปลดล็อก');
-    const desc = locked ? err : L >= it.max ? 'เลเวลสูงสุดแล้ว' : `${L ? `Lv.${L} → Lv.${L + 1}` : 'ยังไม่มี'} · <em>+${rate(gain)}/นาที</em>${satGain ? ` · ความพอใจ +${satGain}` : ''}`;
-    const btn = locked ? `<button class="btn g" disabled>🔒</button>` : L >= it.max ? `<button class="btn g" disabled>MAX</button>` : `<button class="btn ${err ? 'dim' : 'p'}" data-act="up:${it.key}">${fmt(c)}</button>`;
-    return `<div class="it ${locked ? 'lock' : ''}"><div class="ic">${it.icon}</div><div class="t"><b>${it.name}</b>${desc}${it.key === 'lawn' && L < it.max ? `<br><span class="muted">ขยายสนามเป็น ${12 + 2 * (L + 1)} เมตร · รับหมาได้มากขึ้น</span>` : it.note && !locked ? `<br><span class="muted">${it.note}</span>` : ''}<br>${lvBar(L, it.max)}</div>${btn}</div>`;
-  }).join('');
-  return `<h3>${ZONES[z].name} · Lv.${S.zoneLevel(g, z)}</h3><div class="sub">${z === 'park' ? `สนามกว้าง ${parkM()} เมตร · รับหมาได้ ${S.capacity(g)} ตัว · ` : ''}อัปของทีละชิ้น รายได้ต่อนาทีเพิ่มทันที</div><div class="tot"><span>รายได้โซนนี้ตอนนี้</span><b>+${rate(S.zoneRate(g, z))}/นาที</b></div>${rows}`;
+function expandCard() {
+  if (g.park >= PARK_MAX) return `<div class="it"><div class="ic">🌳</div><div class="t"><b>สนาม Lv.${g.park} · ใหญ่สุดแล้ว</b>ปลดล็อกครบทุกลานแล้ว</div></div>`;
+  const c = S.parkCost(g); const ok = g.money >= c;
+  return `<div class="it hi"><div class="ic">🌳</div><div class="t"><b>ขยายสนาม Lv.${g.park} → Lv.${g.park + 1}</b>${PARK_UNLOCK[g.park + 1]}<br><span class="muted">รายได้สนาม +฿10/นาที · รับหมาได้ ${Math.min(10, S.capacity(g) + 1)} ตัว</span></div><button class="btn ${ok ? 'p' : 'dim'}" data-act="expand">${fmt(c)}</button></div>`;
 }
+function itemRow(it: typeof ITEMS[number]) {
+  const L = g.lv[it.key]; const err = S.canUpgrade(g, it.key); const c = L < it.max ? S.itemCost(it, L) : 0;
+  const gain = L < it.max ? S.itemIncome(it, L + 1) - S.itemIncome(it, L) : 0; const satGain = L < it.max ? it.sat[L] ?? 0 : 0;
+  const locked = !!err && err.startsWith('ปลดล็อก');
+  const desc = locked ? err : L >= it.max ? 'เลเวลสูงสุดแล้ว' : `${L ? `Lv.${L} → Lv.${L + 1}` : 'ยังไม่มี'} · <em>+${rate(gain)}/นาที</em>${satGain ? ` · ความพอใจ +${satGain}` : ''}`;
+  const btn = locked ? `<button class="btn g" disabled>🔒</button>` : L >= it.max ? `<button class="btn g" disabled>MAX</button>` : `<button class="btn ${err ? 'dim' : 'p'}" data-act="up:${it.key}">${fmt(c)}</button>`;
+  return `<div class="it ${locked ? 'lock' : ''}" id="row-${it.key}"><div class="ic">${it.icon}</div><div class="t"><b>${it.name}</b>${desc}${it.note && !locked ? `<br><span class="muted">${it.note}</span>` : ''}<br>${lvBar(L, it.max)}</div>${btn}</div>`;
+}
+function zoneSheet(z: ZoneKey) {
+  if (z === 'cafe' && !g.cafe) { const short = CAFE_BUILD - g.money; return `<h3>คาเฟ่เจ้าของ</h3><div class="sub">เจ้าของแวะซื้อกาแฟระหว่างพาหมาเดินเล่น</div><div class="tot"><span>สร้างแล้วได้</span><b>+${rate(S.itemIncome(S.item('brew'), 1))}/นาที</b></div><button class="btn p wide" data-act="build" ${short > 0 ? 'disabled' : ''}>${short > 0 ? `ขาดอีก ${fmt(short)}` : `สร้างคาเฟ่ ${fmt(CAFE_BUILD)}`}</button>`; }
+  const items = S.zoneItems(z).slice().sort((a, b) => (a.needPark ?? 1) - (b.needPark ?? 1));
+  const open = items.filter(i => (i.needPark ?? 1) <= g.park), later = items.filter(i => (i.needPark ?? 1) > g.park);
+  return `<h3>${ZONES[z].name}${z === 'park' ? ` · Lv.${g.park}` : ` · Lv.${S.zoneLevel(g, z)}`}</h3><div class="sub">${z === 'park' ? `รับหมาได้ ${S.capacity(g)} ตัว · ` : ''}รายได้ต่อนาทีเพิ่มทันทีที่ซื้อ</div><div class="tot"><span>รายได้โซนนี้ตอนนี้</span><b>+${rate(S.zoneRate(g, z))}/นาที</b></div>${z === 'park' ? expandCard() : ''}${open.map(itemRow).join('')}${later.length ? `<div class="sub" style="margin-top:12px">เปิดเมื่อขยายสนาม</div>${later.map(itemRow).join('')}` : ''}`;
+}
+function expandSheet() { return `<h3>ขยายสนาม</h3><div class="sub">แต่ละเลเวลเปิดลานใหม่ ของเล่นใหม่ และหมาใหม่มาเที่ยว</div>${expandCard()}${Array.from({ length: PARK_MAX - 1 }, (_, i) => i + 2).filter(l => l > g.park + 1).map(l => `<div class="it lock"><div class="ic">🔒</div><div class="t"><b>สนาม Lv.${l}</b>${PARK_UNLOCK[l]}</div></div>`).join('')}`; }
 function zonesSheet() {
-  const row = (z: ZoneKey) => `<div class="it tap" data-act="zone:${z}"><div class="ic">${ZONES[z].icon}</div><div class="t"><b>${ZONES[z].name}${z === 'cafe' && !g.cafe ? '' : ` · Lv.${S.zoneLevel(g, z)}`}</b>${z === 'cafe' && !g.cafe ? `สร้าง ${fmt(CAFE_BUILD)}` : `<em>+${rate(S.zoneRate(g, z))}/นาที</em>`}</div><span class="chev">›</span></div>`;
-  return `<h3>โซนในสวน</h3><div class="sub">รายได้รวม +${rate(S.totalRate(g))}/นาที · โบนัสความพอใจ +${S.bonusPct(g)}%</div>${row('park')}${row('cafe')}${LOCKED_ZONES.map(l => `<div class="it lock"><div class="ic">${l.icon}</div><div class="t"><b>${l.name}</b>เปิดในเฟสถัดไป · ${fmt(l.cost)}</div><span class="chev">🔒</span></div>`).join('')}`;
+  const row = (z: ZoneKey) => `<div class="it tap" data-act="zone:${z}"><div class="ic">${ZONES[z].icon}</div><div class="t"><b>${ZONES[z].name}${z === 'cafe' && !g.cafe ? '' : ` · Lv.${z === 'park' ? g.park : S.zoneLevel(g, z)}`}</b>${z === 'cafe' && !g.cafe ? `สร้าง ${fmt(CAFE_BUILD)}` : `<em>+${rate(S.zoneRate(g, z))}/นาที</em>`}</div><span class="chev">›</span></div>`;
+  const bld = ITEMS.filter(i => i.building).map(i => `<div class="it ${g.lv[i.key] ? 'tap' : 'lock'}" data-act="zone:park"><div class="ic">${i.icon}</div><div class="t"><b>${i.name}${g.lv[i.key] ? ` · Lv.${g.lv[i.key]}` : ''}</b>${g.lv[i.key] ? `<em>+${rate(S.itemIncome(i, g.lv[i.key]))}/นาที</em>` : (i.needPark ?? 1) > g.park ? `เปิดเมื่อสนาม Lv.${i.needPark}` : `สร้างได้แล้ว · ${fmt(S.itemCost(i, 0))}`}</div><span class="chev">${g.lv[i.key] ? '›' : (i.needPark ?? 1) > g.park ? '🔒' : '›'}</span></div>`).join('');
+  return `<h3>โซนในสวน</h3><div class="sub">รายได้รวม +${rate(S.totalRate(g))}/นาที · โบนัสความพอใจ +${S.bonusPct(g)}%</div>${row('park')}${row('cafe')}${bld}`;
 }
 function todoSheet() {
+  const daily = g.daily.ids.map(id => { const d = DAILY.find(x => x.id === id)!; const pr = Math.min(d.goal, S.dailyProgress(g, id)); const got = g.daily.claimed.includes(id); const done = S.dailyDone(g, id);
+    return `<div class="it"><div class="ic">${d.icon}</div><div class="t"><b>${d.text}</b>${pr}/${d.goal} · รางวัล ${fmt(S.dailyReward(g, d.mins))}</div>${got ? `<button class="btn g" disabled>✓</button>` : done ? `<button class="btn ok" data-act="daily:${id}">รับ</button>` : `<button class="btn g" disabled>${Math.round(pr / d.goal * 100)}%</button>`}</div>`; }).join('');
+  const allGot = g.daily.ids.every(id => g.daily.claimed.includes(id));
+  const bonus = `<div class="it"><div class="ic">🎁</div><div class="t"><b>ครบ 3 ข้อวันนี้</b>รางวัล ${fmt(S.dailyReward(g, 30))} · ความพอใจ +2</div>${g.daily.bonus ? `<button class="btn g" disabled>✓</button>` : `<button class="btn ${allGot ? 'ok' : 'g'}" data-act="dbonus" ${allGot ? '' : 'disabled'}>รับ</button>`}</div>`;
   const td = S.openTodos(g).map(t => { const done = S.todoDoneNow(g, t.id); const pr = S.todoProgress(g, t.id);
     return `<div class="it"><div class="ic">${t.icon}</div><div class="t"><b>${t.text}</b>${pr ? `${pr} · ` : ''}รางวัล ${fmt(t.reward)}</div>${done ? `<button class="btn ok" data-act="claim:${t.id}">รับ</button>` : `<button class="btn g" data-act="go:${t.id}">ไปเลย</button>`}</div>`; }).join('') || `<div class="empty">ทำ To-do ครบแล้ว</div>`;
-  const sat = S.satisfaction(g); const rv = S.reviews(g).map(r => `<div class="rv ${r.fix ? 'tap' : ''}" ${r.fix ? `data-act="fix:${r.fix}"` : ''}><span class="f">${r.good ? '😊' : '😕'}</span><div><b>เจ้าของ ${DOGS[r.who].name}</b>${r.text}${r.fix ? ` · <span class="link">แตะเพื่อแก้</span>` : ''}</div></div>`).join('');
-  return `<h3>To-do</h3><div class="sub">ทำครบได้เงินรางวัล · ${g.todoDone.length}/${TODOS.length}</div>${td}
+  const sat = S.satisfaction(g); const rv = S.reviews(g).map(r => `<div class="rv ${r.fix ? 'tap' : ''}" ${r.fix ? `data-act="fix:${r.fix}"` : ''}><span class="f">${r.good ? '😊' : '😕'}</span><div><b>${DOGS[r.who].owner} · เจ้าของ ${DOGS[r.who].name}</b>${r.text}${r.fix ? ` · <span class="link">แตะเพื่อแก้</span>` : ''}</div></div>`).join('');
+  return `<h3>ภารกิจวันนี้</h3><div class="sub">เปลี่ยนใหม่ทุกวันตอนเที่ยงคืน</div>${daily}${bonus}
+    <h3 style="margin-top:14px">To-do</h3><div class="sub">ทำครบได้เงินรางวัล · ${g.todoDone.length}/${TODOS.length}</div>${td}
     <h3 style="margin-top:14px">ความพอใจของสวน</h3><div class="gauge"><i style="width:${sat}%"></i></div><div class="sub">${sat}/100 · ${S.bonusPct(g) ? `ได้โบนัสรายได้ +${S.bonusPct(g)}%` : 'เกิน 56 จะเริ่มได้โบนัสรายได้'}</div>${rv}`;
 }
 function dogsSheet() {
-  return `<h3>หมาประจำ</h3><div class="sub">หมาที่มาเที่ยวบ่อยและสิ่งที่ชอบ</div>` + (Object.keys(DOGS) as DogKey[]).map(k => { const d = DOGS[k]; const here = dogs.has(k);
-    return `<div class="it"><div class="ic dogic"><img src="img/${k}_walk1.png"></div><div class="t"><b>${d.name} <span class="muted">· ${d.breed}</span></b>ชอบ${d.likes} · มาแล้ว ${g.visits[k] ?? 0} ครั้ง${here ? ' · <em>อยู่ในสวน</em>' : ''}</div></div>`; }).join('');
+  const av = S.dogsAvailable(g);
+  return `<h3>หมาในสวน</h3><div class="sub">มาแล้ว ${av.length}/${DOG_ORDER.length} ตัว · ขยายสนามแล้วหมาใหม่จะมาเที่ยว</div>` + (Object.keys(DOGS) as DogKey[]).map(k => { const d = DOGS[k]; const open = av.includes(k); const here = dogs.has(k);
+    return `<div class="it ${open ? '' : 'lock'}"><div class="ic dogic"><img src="${thumb(k)}" style="${open ? '' : 'filter:brightness(0) opacity(.35)'}"></div><div class="t"><b>${open ? d.name : '???'} <span class="muted">· ${d.breed}</span></b>${open ? `ชอบ${d.likes} · เจ้าของ ${d.owner} · มาแล้ว ${g.visits[k] ?? 0} ครั้ง${here ? ' · <em>อยู่ในสวน</em>' : ''}` : `มาเที่ยวเมื่อสนาม Lv.${d.minPark}`}</div></div>`; }).join('');
 }
 function openStory() {
-  if (!S.storyReady(g, now())) { const mins = Math.ceil((g.story.readyAt - now()) / 60000); toast(g.story.done ? 'จบเรื่องของ Ruby แล้ว' : `ตอนต่อไปของ Ruby มาในอีก ${mins} นาที`); return; }
-  const ep = RUBY_STORY[g.story.ep];
-  $('#story').innerHTML = `<div class="pic"><span class="tag">เรื่องของ Ruby · ตอนที่ ${g.story.ep + 1}/${RUBY_STORY.length}</span><img src="img/ruby_${g.story.ep === 2 ? 'run' : 'sniff'}.png"></div><p>${ep.text}</p>${ep.choices.map((c, i) => { const err = c.needItem && !g.cafe ? 'ต้องมีคาเฟ่ก่อน' : null; return `<button class="ch ${err ? 'lock' : ''}" data-act="choose:${i}" ${err ? 'disabled' : ''}>${c.icon} ${c.text}<small>${c.buy && g.lv[c.buy] < 1 ? `ใช้ ${fmt(S.itemCost(S.item(c.buy), 0))} · ` : ''}${c.note}</small></button>`; }).join('')}<div class="sub" style="text-align:center;margin:6px 0 0">จบเรื่องได้ ${fmt(STORY_REWARD)} และความพอใจ +5</div><button class="x" data-act="story-close">×</button>`;
+  const s = S.currentStory(g);
+  if (!s) { toast('อ่านเรื่องราวครบทุกเรื่องแล้ว'); return; }
+  if (!S.storyReady(g, now())) { if (g.park < s.minPark) toast(`เรื่องต่อไปมาเมื่อสนาม Lv.${s.minPark}`); else toast(`ตอนต่อไปมาในอีก ${Math.max(1, Math.ceil((g.story.readyAt - now()) / 60000))} นาที`); return; }
+  const ep = s.eps[g.story.ep]; const last = g.story.ep === s.eps.length - 1;
+  $('#story').innerHTML = `<div class="pic"><span class="tag">${s.title} · ตอนที่ ${g.story.ep + 1}/${s.eps.length}</span><img src="${thumb(s.dog, last ? 'run' : 'sniff')}"></div><p>${ep.text}</p>${ep.choices.map((c, i) => { const err = c.needItem && !g.cafe ? 'ต้องมีคาเฟ่ก่อน' : null; return `<button class="ch ${err ? 'lock' : ''}" data-act="choose:${i}" ${err ? 'disabled' : ''}>${c.icon} ${c.text}<small>${c.buy && g.lv[c.buy] < 1 ? `ใช้ ${fmt(S.itemCost(S.item(c.buy), 0))} · ` : ''}${c.note}</small></button>`; }).join('')}${last ? '' : `<div class="sub" style="text-align:center;margin:6px 0 0">จบเรื่องได้ ${fmt(s.reward)}</div>`}<button class="x" data-act="story-close">×</button>`;
   $('#storywrap').classList.add('on');
 }
 
 // ---------- actions
 function act(a: string) {
   let err: string | null = null; const t = now();
-  if (a === 'build') { err = S.buildCafe(g, t); if (!err) { sfxUpgrade(); toast('สร้างคาเฟ่แล้ว · เจ้าของเริ่มสั่งกาแฟ'); zoneSel = 'cafe'; dust(.71, .86); } }
+  if (a === 'build') { err = S.buildCafe(g, t); if (!err) { sfxUpgrade(); toast('สร้างรถเข็นคาเฟ่แล้ว · เจ้าของแวะซื้อกาแฟ'); const m = META.layers.cart; dust(m.wx, m.wy); } }
+  else if (a === 'expand') { if (sheetKind !== 'expand' && sheetKind !== 'zone:park' && S.canExpand(g)) return openSheet('expand'); err = S.expand(g, t); if (!err) { sfxUpgrade(); toast(`สนาม Lv.${g.park} · ${PARK_UNLOCK[g.park].split(' · ')[0]} เปิดแล้ว`); const s = SECTORS.find(q => q.lv === g.park); if (s) { let a1 = s.a1; if (a1 <= s.a0) a1 += 360; const am = (s.a0 + a1) / 2 * Math.PI / 180; focusWorld(Math.cos(am) * 12, .56 + Math.sin(am) * 12); dust(Math.cos(am) * 12, .56 + Math.sin(am) * 12); } } }
   else if (a.startsWith('zone:')) { zoneSel = a.slice(5) as ZoneKey; return openSheet(a); }
-  else if (a.startsWith('up:')) { const k = a.slice(3); err = S.upgrade(g, k, t); if (!err) { sfxUpgrade(); const it = S.item(k); toast(k === 'lawn' ? `สนามขยายเป็น ${parkM()} เมตร · รับหมาได้ ${S.capacity(g)} ตัว` : `${it.name} Lv.${g.lv[k]} · รายได้ +${rate(S.totalRate(g))}/นาที`); dust(...(it.zone === 'cafe' ? [.71, .86] : [.5, .6]) as [number, number]); } }
-  else if (a.startsWith('claim:')) { const id = a.slice(6); err = S.claimTodo(g, id); if (!err) sfxCoin(); if (!err) toast(`รับรางวัล ${fmt(TODOS.find(x => x.id === id)!.reward)}`); }
-  else if (a.startsWith('go:')) { const id = a.slice(3); const map: Record<string, string> = { collect: 'coin', cafe: 'zone:cafe', brew2: 'zone:cafe', water: 'zone:park', shade: 'zone:park', cafe4: 'zone:cafe', rate60: 'zones', story: 'story', ruby3: 'dogs', sat70: 'zone:park' }; const go = map[id];
-    if (go === 'coin') { closeSheet(); toast('แตะเหรียญที่ลอยอยู่เหนือสนาม'); return; } if (go === 'story') { closeSheet(); return openStory(); } return openSheet(go); }
-  else if (a.startsWith('fix:')) { const k = a.slice(4); if (k === 'cafe') { zoneSel = 'cafe'; closeSheet(); focus(.71, .86); return openSheet('zone:cafe'); } zoneSel = 'park'; closeSheet(); const spot: Record<string, [number, number]> = { shade: [.74, .42], water: [.36, .7], quiet: [.2, .3], bench: [.27, .84] }; focus(...(spot[k] ?? [.5, .5])); return openSheet('zone:park'); }
-  else if (a.startsWith('choose:')) { err = S.choose(g, +a.slice(7), t); if (!err) { $('#storywrap').classList.remove('on'); toast(g.story.done ? `จบเรื่องของ Ruby · ได้ ${fmt(STORY_REWARD)}` : 'Ruby จะกลับมาเล่าต่อเร็วๆ นี้'); } }
+  else if (a.startsWith('up:')) { const k = a.slice(3); err = S.upgrade(g, k, t); if (!err) { sfxUpgrade(); const it = S.item(k); toast(`${it.name} Lv.${g.lv[k]} · รายได้ +${rate(S.totalRate(g))}/นาที`); const p = placed().find(q => q.key === k); if (p) { const m = META.layers[p.layer]; dust(m.wx, m.wy); } } }
+  else if (a.startsWith('claim:')) { const id = a.slice(6); err = S.claimTodo(g, id); if (!err) { sfxCoin(); toast(`รับรางวัล ${fmt(TODOS.find(x => x.id === id)!.reward)}`); } }
+  else if (a.startsWith('daily:')) { const id = a.slice(6); const before = g.money; err = S.claimDaily(g, id, t); if (!err) { sfxCoin(); toast(`รับรางวัล ${fmt(g.money - before)}`); } }
+  else if (a === 'dbonus') { const before = g.money; err = S.claimDailyBonus(g); if (!err) { sfxUpgrade(); toast(`ครบภารกิจวันนี้ · ได้ ${fmt(g.money - before)}`); } }
+  else if (a.startsWith('go:')) { const id = a.slice(3); if (id === 'collect') { closeSheet(); toast('แตะเหรียญที่ลอยอยู่เหนือสนาม'); return; } if (id.startsWith('park')) return openSheet('expand'); if (['cafe', 'brew2', 'cafe4'].includes(id)) return openSheet('zone:cafe'); return openSheet('zone:park'); }
+  else if (a.startsWith('fix:')) { const k = a.slice(4); if (k === 'cafe') { closeSheet(); const m = META.layers.cart; focusWorld(m.wx, m.wy); return openSheet('zone:cafe'); } closeSheet(); const m = META.layers[PLOT_LAYER[k] ?? 'water']; if (m) focusWorld(m.wx, m.wy); openSheet('zone:park'); setTimeout(() => document.getElementById('row-' + k)?.scrollIntoView({ block: 'center' }), 60); return; }
+  else if (a.startsWith('choose:')) { const s = S.currentStory(g)!; const lastEp = g.story.ep === s.eps.length - 1; err = S.choose(g, +a.slice(7), t); if (!err) { $('#storywrap').classList.remove('on'); toast(lastEp ? `จบ${s.title} · ได้ ${fmt(s.reward)}` : 'ตอนต่อไปจะมาเร็วๆ นี้'); } }
   else if (a === 'story-close') { $('#storywrap').classList.remove('on'); return; }
   if (err) toast(err); save(); zoneBar(); refreshSheet();
 }
-function dust(u: number, v: number) { const [X, Y] = P(u, v); for (let i = 0; i < 10; i++) { const d = el('<i class="dust"></i>'); d.style.left = X + (Math.random() - .5) * 90 + 'px'; d.style.top = Y - Math.random() * 60 + 'px'; $('#stage').appendChild(d); setTimeout(() => d.remove(), 900); } }
-function focus(u: number, v: number) { cam.u = u; cam.v = v; clampCam(); }
+function dust(x: number, y: number) { const [X, Y] = W2S(x, y); for (let i = 0; i < 12; i++) { const d = el('<i class="dust"></i>'); d.style.left = X + (Math.random() - .5) * 110 + 'px'; d.style.top = Y - Math.random() * 70 + 'px'; $('#stage').appendChild(d); setTimeout(() => d.remove(), 900); } }
 
 // ---------- input
 const ptrs = new Map<number, { x: number; y: number }>();
-let moved = 0, pinch0 = 0, zoom0 = 1;
-const fit = () => Math.min(VW / (parkM() * M) * .95, VH / (parkM() * M * .86) * .9);
-cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY }); if (ptrs.size === 1) moved = 0; if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); zoom0 = cam.zoom; } });
+let moved = 0, pinch0 = 0, s0 = 1;
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY }); if (ptrs.size === 1) moved = 0; if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); s0 = cam.s; } });
 cv.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId); if (!p) return; const dx = e.offsetX - p.x, dy = e.offsetY - p.y; p.x = e.offsetX; p.y = e.offsetY;
-  if (ptrs.size === 1) { moved += Math.abs(dx) + Math.abs(dy); cam.u -= dx / WW(); cam.v -= dy / WH(); clampCam(); }
-  else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; cam.zoom = Math.max(fit() * .8, Math.min(2.2, zoom0 * Math.hypot(a.x - b.x, a.y - b.y) / pinch0)); moved = 99; zoomIdle = performance.now(); clampCam(); }
+  if (ptrs.size === 1) { moved += Math.abs(dx) + Math.abs(dy); cam.x -= dx / cam.s; cam.y -= dy / cam.s; clampCam(); }
+  else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; cam.s = s0 * Math.hypot(a.x - b.x, a.y - b.y) / pinch0; moved = 99; clampCam(); }
 });
-cv.addEventListener('pointerup', e => { const was = ptrs.size; ptrs.delete(e.pointerId); zoomIdle = performance.now(); if (was === 1 && moved < 8) tap(e.offsetX, e.offsetY); });
+cv.addEventListener('pointerup', e => { const was = ptrs.size; ptrs.delete(e.pointerId); if (was === 1 && moved < 8) tap(e.offsetX, e.offsetY); });
 cv.addEventListener('pointercancel', e => ptrs.delete(e.pointerId));
-cv.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = Math.max(fit() * .8, Math.min(2.2, cam.zoom * (e.deltaY > 0 ? .92 : 1.08))); zoomIdle = performance.now(); clampCam(); }, { passive: false });
-function clampCam() { const hu = VW / 2 / WW(), hv = VH / 2 / WH(); cam.u = Math.max(U0 + hu, Math.min(U1 - hu, cam.u)); cam.v = Math.max(V0 + hv + .05, Math.min(V1 - hv - .05, cam.v)); }
-let tipDog: string | null = null;
+cv.addEventListener('wheel', e => { e.preventDefault(); const f = e.deltaY > 0 ? .9 : 1.11; const bx = cam.x + (e.offsetX - VW / 2) / cam.s, by = cam.y + (e.offsetY - VH / 2) / cam.s; cam.s *= f; cam.x = bx - (e.offsetX - VW / 2) / cam.s; cam.y = by - (e.offsetY - VH / 2) / cam.s; clampCam(); }, { passive: false });
+let tipDog: DogKey | null = null;
 function tap(x: number, y: number) {
   $('#tip').classList.remove('on'); tipDog = null;
   const hit = [...hits].reverse().find(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h); if (!hit) return;
-  if (hit.kind === 'dog') { const a = dogs.get(hit.id as DogKey)!; const d = DOGS[a.k]; const act = a.mode === 'run' ? '🎾 วิ่งไล่ลูกบอล' : a.pose === 'sleep' ? '💤 พักผ่อน' : a.pose === 'sniff' ? '👃 ดมกลิ่น' : a.mode === 'leave' ? '👋 กำลังกลับบ้าน' : '🐾 เดินเล่น';
-    $('#tip').innerHTML = `<b>${d.name}</b> · ${d.breed}<br>${act}<br><span class="need">ชอบ${d.likes} · มาแล้ว ${g.visits[a.k] ?? 0} ครั้ง</span>`; $('#tip').classList.add('on'); tipDog = a.k; }
-  else if (hit.kind === 'owner') { const k = hit.id as DogKey; const r = S.reviews(g).find(r => r.who === k); if (r) { reviewShow = { k, text: r.text, until: performance.now() + 5000 }; } }
-  else if (hit.kind === 'zone') { zoneSel = hit.id as ZoneKey; zoneBar(); if (hit.id === 'cafe') openSheet('zone:cafe'); }
+  if (hit.kind === 'dog') { const d = dogs.get(hit.id as DogKey)!; const p = DOGS[d.k]; const act = d.mode === 'run' ? '🏃 วิ่งเล่น' : d.pose === 'sleep' ? '💤 พักผ่อน' : d.pose === 'sniff' ? '👃 ดมกลิ่น' : d.mode === 'leave' ? '👋 กำลังกลับบ้าน' : '🐾 เดินเล่น';
+    $('#tip').innerHTML = `<b>${p.name}</b> · ${p.breed}<br>${act}<br><span class="need">ชอบ${p.likes} · มาแล้ว ${g.visits[d.k] ?? 0} ครั้ง</span>`; $('#tip').classList.add('on'); tipDog = d.k; S.track(g, 'd_play'); }
+  else if (hit.kind === 'owner') { const k = hit.id as DogKey; const r = S.reviews(g).find(r => r.who === k); const o = owners.get(k)!;
+    const say = r ? r.text + (r.good ? ' 😊' : ' 😕') : o.mode === 'sit' ? 'นั่งพักสบายๆ ดูหมาเล่น 😊' : o.act === 'cafe' ? 'ขอกาแฟเย็นแก้วนึง ☕' : `${DOGS[k].name} สนุกมากเลย 😊`; reviewShow = { k, text: say, until: performance.now() + 5000 }; }
+  else if (hit.kind === 'zone') { zoneSel = hit.id as ZoneKey; openSheet('zone:' + hit.id); }
+  else if (hit.kind === 'item') { openSheet('zone:park'); setTimeout(() => document.getElementById('row-' + hit.id)?.scrollIntoView({ block: 'center' }), 60); }
+  else if (hit.kind === 'expand') openSheet('expand');
 }
 function collectCoin(z: ZoneKey) { S.accrue(g, now()); const c = S.collect(g, z); if (c) { sfxCoin(); const r = $(`#coin-${z}`).getBoundingClientRect(), s = $('#stage').getBoundingClientRect(); floatAt('+' + fmt(c), r.left - s.left + r.width / 2, r.top - s.top); save(); } }
 
@@ -358,28 +443,31 @@ document.addEventListener('click', e => { const t = (e.target as HTMLElement).cl
 $('#coin-park').onclick = () => collectCoin('park'); $('#coin-cafe').onclick = () => collectCoin('cafe');
 $('#b-zone').onclick = () => openSheet('zones'); $('#b-dogs').onclick = () => openSheet('dogs'); $('#b-todo').onclick = () => openSheet('todo'); $('#b-deco').onclick = () => { zoneSel = 'park'; openSheet('zone:park'); };
 $('#s-todo').onclick = () => openSheet('todo'); $('#s-story').onclick = () => openStory(); $('#s-review').onclick = () => openSheet('todo');
-$('#b-home').onclick = () => { if (cam.zoom > fit() * 1.15) { cam.zoom = fit(); cam.u = .5; cam.v = .52; } else { cam.zoom = .98; cam.u = .52; cam.v = .56; } clampCam(); };
+const homeS = () => DESK() ? sMin() * 1.05 : .42;
+$('#b-home').onclick = () => { if (cam.s > sMin() * 1.3) cam.s = sMin(); else cam.s = homeS(); focusWorld(0, -1); };
 $('#scrim').onclick = closeSheet; $('#sheet-close').onclick = closeSheet;
 window.addEventListener('resize', () => { resize(); clampCam(); });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { closeSheet(); $('#storywrap').classList.remove('on'); return; }
   if ((e.target as HTMLElement).tagName === 'INPUT') return;
-  const step = .04; if (e.key === 'ArrowLeft' || e.key === 'a') cam.u -= step; else if (e.key === 'ArrowRight' || e.key === 'd') cam.u += step; else if (e.key === 'ArrowUp' || e.key === 'w') cam.v -= step; else if (e.key === 'ArrowDown' || e.key === 's') cam.v += step;
-  else if (e.key === '+' || e.key === '=') { cam.zoom = Math.min(2.2, cam.zoom * 1.1); zoomIdle = performance.now(); } else if (e.key === '-') { cam.zoom = Math.max(fit() * .8, cam.zoom / 1.1); zoomIdle = performance.now(); }
+  const step = 60 / cam.s; if (e.key === 'ArrowLeft' || e.key === 'a') cam.x -= step; else if (e.key === 'ArrowRight' || e.key === 'd') cam.x += step; else if (e.key === 'ArrowUp' || e.key === 'w') cam.y -= step; else if (e.key === 'ArrowDown' || e.key === 's') cam.y += step;
+  else if (e.key === '+' || e.key === '=') cam.s *= 1.12; else if (e.key === '-') cam.s /= 1.12;
   else if (e.key === '1') openSheet('zones'); else if (e.key === '2') openSheet('dogs'); else if (e.key === '3') openSheet('todo'); else if (e.key === '4') openSheet('zone:park'); else if (e.key === ' ') { collectCoin('park'); collectCoin('cafe'); e.preventDefault(); }
   else return; clampCam();
 });
 document.addEventListener('visibilitychange', () => { S.accrue(g, now()); save(); });
 setInterval(save, 5000);
 
-resize(); if (DESK()) { cam.zoom = fit(); cam.u = .5; cam.v = .52; } clampCam(); hydrateIcons(document);
+resize(); hydrateIcons(document);
 loadAll().then(() => {
-  buildCache(); document.body.classList.add('ready'); zoneBar();
+  cam.s = homeS(); focusWorld(0, -1);
+  document.body.classList.add('ready'); zoneBar();
   if (awayAdded >= 1) toast(`ระหว่างที่ไม่อยู่ เหรียญสะสม ${fmt(awayAdded)} รอให้เก็บ`);
-  for (let i = 0; i < Math.min(3, S.capacity(g)); i++) { const k = S.nextVisitor(g, [...dogs.keys()]); if (k) { arrive(k, false); const a = dogs.get(k)!; a.u = .35 + rnd() * .3; a.v = .4 + rnd() * .3; pickTarget(a); const p = people.get(k)!; [p.u, p.v] = [p.tu, p.tv]; } }
+  BLK = blockers();
+  for (let i = 0; i < Math.min(3, S.capacity(g)); i++) { const k = S.nextVisitor(g, [...dogs.keys()]); if (k) arrive(k, false, true); }
   requestAnimationFrame(t => { lastT = t; frame(t); });
 });
-(window as any).__game = { get g() { return g; }, S, act, collectCoin, get audio() { return Object.keys(bufs); } };
+(window as any).__game = { get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
 
 // ---------- sound: calm music (piano and music box take turns), forest ambience, soft effects
