@@ -64,7 +64,7 @@ function radIn(x: number, y: number): [number, number] | null {
   const dx = x - PARK_CENTER.x, dy = y - PARK_CENTER.y, r = Math.hypot(dx, dy); const R = INNER_R - 1.4;
   if (r <= R) return null; return [PARK_CENTER.x + dx / r * R, PARK_CENTER.y + dy / r * R];
 }
-type Mover = { x: number; y: number; tx: number; ty: number; flip: boolean; wp?: [number, number][] };
+type Mover = { x: number; y: number; tx: number; ty: number; flip: boolean; wp?: [number, number][]; pass?: string };
 function goTo(p: Mover, x: number, y: number) {
   p.tx = x; p.ty = y; p.wp = [];
   if (segOk(p.x, p.y, x, y)) return;
@@ -90,8 +90,8 @@ function placed(): Placed[] {
 // where each not-yet-built thing would stand (shown as a plot you can tap)
 const PLOT_LAYER: Record<string, string> = { water: 'water', bench: 'seatL_b', shade: 'seatL_s', quiet: 'quiet', seats: 'entry0', hurdle: 'hurdle2', aframe: 'aframe', weave: 'weave', tire: 'tire', tunnel: 'tunnel', clean: 'clean', bath: 'bath', sitter: 'sitter', mud: 'mud', pool: 'pool', toys: 'water' };
 const BLOCK_R: Record<string, number> = { clean: 2.4, bath: 2.6, sitter: 2.6, cafe: 2.4, cart: 1.4, pool: 2.6, mud: 2.2, quiet: 1.8, water: .9, tunnel: 1.2, aframe: 1.2, weave: 1.4, tire: .9, hurdle1: .8, hurdle2: .8 };
-function blockers() { const b: [number, number, number][] = []; for (const p of placed()) { const r = BLOCK_R[p.layer]; if (r) { const m = META.layers[p.layer]; b.push([m.wx, m.wy, r]); } } return b; }
-let BLK: [number, number, number][] = [];
+function blockers() { const b: [number, number, number, string][] = []; for (const p of placed()) { const r = BLOCK_R[p.layer]; if (r) { const m = META.layers[p.layer]; b.push([m.wx, m.wy, r, p.layer]); } } return b; }
+let BLK: [number, number, number, string][] = [];
 const free = (x: number, y: number) => walkable(x, y) && !BLK.some(([bx, by, r]) => Math.hypot(x - bx, y - by) < r);
 
 // seats owners can use: world position + facing
@@ -108,8 +108,8 @@ const SEATS: Seat[] = [
 // ---------- agents
 let rs = 7; const rnd = () => (rs = rs * 16807 % 2147483647) / 2147483647;
 type DogPose = 'stand' | 'walkA' | 'walkB' | 'run' | 'sniff' | 'sleep';
-interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number]; wp?: [number, number][] }
-interface Owner { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'stand' | 'sit' | 'leave'; act: 'follow' | 'sit' | 'play' | 'cafe' | 'leave'; until: number; flip: boolean; phase: number; seat: Seat | null; wp?: [number, number][] }
+interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number]; wp?: [number, number][]; pass?: string; act?: 'swim' | 'mud' | 'bath'; ph?: number; actUntil?: number; dirty?: boolean; hidden?: boolean; shine?: number }
+interface Owner { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'stand' | 'sit' | 'leave'; act: 'follow' | 'sit' | 'play' | 'cafe' | 'leave' | 'wade' | 'cheer' | 'watch'; until: number; flip: boolean; phase: number; seat: Seat | null; wp?: [number, number][]; pass?: string; sipAt?: number }
 const dogs = new Map<DogKey, Dog>(); const owners = new Map<DogKey, Owner>();
 const GATE: [number, number] = [0, -16.9];
 function randomFree(cx = 0, cy = .56, r = OUTER_R): [number, number] {
@@ -137,7 +137,7 @@ function arrive(k: DogKey, count = true, inside = false) {
   if (count) { S.visit(g, k); save(); }
 }
 function leave(k: DogKey) {
-  const d = dogs.get(k), o = owners.get(k); if (d) { d.mode = 'leave'; goTo(d, GATE[0], GATE[1] - 1); d.wait = 0; }
+  const d = dogs.get(k), o = owners.get(k); if (d) { if (d.act === 'bath' || d.hidden) return; d.act = undefined; d.pass = undefined; d.mode = 'leave'; goTo(d, GATE[0], GATE[1] - 1); d.wait = 0; }
   if (o) { if (o.seat) o.seat.taken = null; o.seat = null; o.act = 'leave'; goTo(o, GATE[0] + .5, GATE[1] - 1); }
 }
 let nextChange = performance.now() + 3000;
@@ -157,22 +157,60 @@ function planOwner(o: Owner, t: number) {
 }
 function step(p: Mover, speed: number, dt: number): boolean {
   if (p.wp && p.wp.length) { const [wx, wy] = p.wp[0]; if (Math.hypot(wx - p.x, wy - p.y) < .15) { p.wp.shift(); return step(p, speed, dt); }
-    const q: Mover = { x: p.x, y: p.y, tx: wx, ty: wy, flip: p.flip }; stepTo(q, speed, dt); p.x = q.x; p.y = q.y; p.flip = q.flip; return false; }
+    const q: Mover = { x: p.x, y: p.y, tx: wx, ty: wy, flip: p.flip, pass: p.pass }; stepTo(q, speed, dt); p.x = q.x; p.y = q.y; p.flip = q.flip; return false; }
   return stepTo(p, speed, dt);
 }
 function stepTo(p: Mover, speed: number, dt: number) {
   const dx = p.tx - p.x, dy = p.ty - p.y, dist = Math.hypot(dx, dy); if (dist < .05) return true;
   const s = Math.min(dist, speed * dt); const nx = p.x + dx / dist * s, ny = p.y + dy / dist * s;
   if (!walkable(nx, ny) && walkable(p.x, p.y)) { p.tx = p.x; p.ty = p.y; p.wp = []; return true; }   // never step into a locked area
-  if (!BLK.some(([bx, by, r]) => Math.hypot(nx - bx, ny - by) < r * .85) || !BLK.some(([bx, by, r]) => Math.hypot(p.x - bx, p.y - by) >= r * .85)) { p.x = nx; p.y = ny; }
+  const blk = p.pass ? BLK.filter(b => b[3] !== p.pass) : BLK;
+  if (!blk.some(([bx, by, r]) => Math.hypot(nx - bx, ny - by) < r * .85) || !blk.some(([bx, by, r]) => Math.hypot(p.x - bx, p.y - by) >= r * .85)) { p.x = nx; p.y = ny; }
   else { // slide around the obstacle
-    const ox = p.x - dy / dist * s, oy = p.y + dx / dist * s; if (!BLK.some(([bx, by, r]) => Math.hypot(ox - bx, oy - by) < r * .85)) { p.x = ox; p.y = oy; } else { p.tx = p.x; p.ty = p.y; return true; }
+    const ox = p.x - dy / dist * s, oy = p.y + dx / dist * s; if (!blk.some(([bx, by, r]) => Math.hypot(ox - bx, oy - by) < r * .85)) { p.x = ox; p.y = oy; } else { p.tx = p.x; p.ty = p.y; return true; }
   }
   if (Math.abs(dx) > .02) p.flip = dx < 0; return false;
+}
+// pool and mud pit footprints on the ground (world metres). Estimated from the renders; to be measured in Blender.
+const POOL = { x: 9.21, y: -7.74, rx: 2.2, ry: 1.45 }, MUD = { x: -8.89, y: -8.65, rx: 1.9, ry: 1.3 };
+type Ell = typeof POOL;
+const inEll = (e: Ell, x: number, y: number, k = 1) => ((x - e.x) / (e.rx * k)) ** 2 + ((y - e.y) / (e.ry * k)) ** 2 <= 1;
+const ellPt = (e: Ell, k: number, a = rnd() * 6.283): [number, number] => [e.x + Math.cos(a) * e.rx * k, e.y + Math.sin(a) * e.ry * k];
+function edgeNear(e: Ell, x: number, y: number, k = 1.25): [number, number] {
+  for (let i = 0; i < 12; i++) { const a = Math.atan2((y - e.y) / e.ry, (x - e.x) / e.rx) + (i % 2 ? 1 : -1) * Math.floor((i + 1) / 2) * .5; const pt = ellPt(e, k, a); if (walkable(pt[0], pt[1])) return pt; }
+  return ellPt(e, k, -Math.PI / 2);
+}
+function bathDoor(): [number, number] { const m = META.layers.bath; const dx = PARK_CENTER.x - m.wx, dy = PARK_CENTER.y - m.wy, l = Math.hypot(dx, dy); return [m.wx + dx / l * 2.9, m.wy + dy / l * 2.9]; }
+function startAct(d: Dog, t: number) {
+  const st = DOGS[d.k].style;
+  if (g.lv.pool && !d.dirty && st !== 'quiet' && rnd() < .16) { d.act = 'swim'; d.ph = 0; goTo(d, ...edgeNear(POOL, d.x, d.y)); return true; }
+  if (g.lv.mud && !d.dirty && rnd() < .14) { d.act = 'mud'; d.ph = 0; goTo(d, ...edgeNear(MUD, d.x, d.y)); return true; }
+  return false;
+}
+function endAct(d: Dog) { d.act = undefined; d.pass = undefined; d.ph = 0; d.mode = 'rest'; d.pose = 'stand'; d.wait = .4; planDog(d); }
+// returns true while the activity drives the dog this frame
+function actDog(d: Dog, t: number, dt: number) {
+  const walkPose = (): DogPose => Math.floor(d.phase) % 2 ? 'walkB' : 'walkA';
+  if (d.act === 'swim' || d.act === 'mud') {
+    const E = d.act === 'swim' ? POOL : MUD;
+    if (d.ph === 0) { if (step(d, 1.5, dt)) { d.ph = 1; d.pass = d.act === 'swim' ? 'pool' : 'mud'; goTo(d, ...ellPt(E, .55)); d.actUntil = t + (d.act === 'swim' ? 9000 + rnd() * 6000 : 6000 + rnd() * 4000); } else d.pose = walkPose(); return; }
+    if (d.ph === 1) {                                  // inside: paddle around, or roll in the mud
+      if (t > (d.actUntil ?? 0)) { d.ph = 2; goTo(d, ...edgeNear(E, d.x, d.y)); if (d.act === 'mud') d.dirty = true; return; }
+      if (d.act === 'swim') { if (step(d, .7, dt)) goTo(d, ...ellPt(E, .6)); d.pose = walkPose(); }
+      else { d.pose = Math.floor(t / 650) % 3 === 2 ? 'sniff' : 'sleep'; if (rnd() < dt * .4) d.flip = !d.flip; }
+      return;
+    }
+    if (d.ph === 2) { if (step(d, 1.5, dt)) { d.pass = undefined; if (d.dirty && g.lv.bath) { d.act = 'bath'; d.ph = 0; goTo(d, ...bathDoor()); } else endAct(d); } else d.pose = walkPose(); return; }
+  }
+  if (d.act === 'bath') {
+    if (d.ph === 0) { if (step(d, 1.4, dt)) { d.ph = 1; d.hidden = true; d.actUntil = t + 6000; } else d.pose = walkPose(); return; }
+    if (d.ph === 1) { if (t > (d.actUntil ?? 0)) { d.hidden = false; d.dirty = false; d.shine = t + 4500; d.act = undefined; d.mode = 'run'; const [x, y] = randomFree(0, .56, 9); goTo(d, x, y); } return; }
+  }
 }
 function moveAll(dt: number, t: number) {
   for (const d of dogs.values()) {
     d.phase += dt * (d.mode === 'run' ? 9 : 6);
+    if (d.act && d.mode !== 'leave') { actDog(d, t, dt); continue; }
     if (d.wait > 0) { d.wait -= dt; continue; }
     const arrived = step(d, d.mode === 'run' ? 3.6 : d.mode === 'leave' ? 2.2 : 1.4, dt);
     if (!arrived) { d.pose = d.mode === 'run' ? 'run' : (Math.floor(d.phase) % 2 ? 'walkB' : 'walkA'); continue; }
@@ -185,12 +223,29 @@ function moveAll(dt: number, t: number) {
     else if (r < .3) { d.pose = 'sniff'; d.wait = 1.5 + rnd() * 2; }
     else if (r < .42) { d.pose = 'sleep'; d.wait = 4 + rnd() * 5; }
     else { d.pose = 'stand'; d.wait = .6 + rnd() * 1.5; }
-    d.mode = 'rest'; planDog(d);
+    d.mode = 'rest'; if (!startAct(d, t)) planDog(d);
   }
   for (const o of owners.values()) {
     o.phase += dt * (o.mode === 'run' ? 8 : 5);
     const d = dogs.get(o.k);
     if (o.act === 'leave') { o.mode = 'walk'; if (step(o, 1.6, dt) && !d) owners.delete(o.k); continue; }
+    const dAct = d?.act === 'swim' && d.ph === 1 ? 'swim' : d?.act === 'mud' && d.ph === 1 ? 'mud' : null;
+    if (dAct && (o.act === 'follow' || o.act === 'play')) {
+      if (dAct === 'swim') { if (rnd() < .5) { o.act = 'wade'; o.pass = 'pool'; goTo(o, ...edgeNear(POOL, o.x, o.y, 1.1)); } else { o.act = 'watch'; goTo(o, ...edgeNear(POOL, o.x, o.y, 1.35)); } }
+      else { o.act = 'cheer'; goTo(o, ...edgeNear(MUD, o.x, o.y, 1.4)); }
+      o.until = t + 60000;
+    }
+    if ((o.act === 'wade' || o.act === 'watch' || o.act === 'cheer') && !dAct) {
+      o.act = 'follow'; o.until = t + 8000;
+      if (o.pass === 'pool' && inEll(POOL, o.x, o.y, 1.05)) { goTo(o, ...edgeNear(POOL, o.x, o.y, 1.3)); o.wp = o.wp ?? []; }
+    }
+    if (o.act === 'wade' || o.act === 'watch' || o.act === 'cheer') {
+      if (o.act === 'wade' && d && Math.hypot(o.tx - o.x, o.ty - o.y) < .05 && Math.hypot(d.x - o.x, d.y - o.y) > 1.4) { const a = Math.atan2(o.y - d.y, o.x - d.x); const x = d.x + Math.cos(a) * .9, y = d.y + Math.sin(a) * .7; if (inEll(POOL, x, y, .8)) goTo(o, x, y); }
+      const done = step(o, 1.2, dt); o.mode = done ? 'stand' : 'walk';
+      if (done) o.flip = (o.act === 'cheer' ? MUD.x : d ? d.x : o.x) < o.x;
+      continue;
+    }
+    if (o.pass === 'pool' && !inEll(POOL, o.x, o.y, 1.05)) o.pass = undefined;
     if (t > o.until) planOwner(o, t);
     if (o.act === 'follow' || o.act === 'play') {
       if (d) { const far = Math.hypot(d.x - o.x, d.y - o.y); if (far > (o.act === 'play' ? 1 : 2.4)) { let fx = d.x + (o.x < d.x ? -.8 : .8), fy = d.y + .3; if (!walkable(fx, fy)) { fx = d.x; fy = d.y; } if (Math.abs(fx - o.tx) + Math.abs(fy - o.ty) > .4 || !o.wp) goTo(o, fx, fy); } else { o.tx = o.x; o.ty = o.y; o.wp = []; } }
@@ -201,7 +256,8 @@ function moveAll(dt: number, t: number) {
     const done = step(o, 1.3, dt);
     if (!done) { o.mode = 'walk'; continue; }
     if (o.act === 'sit' && o.seat) { o.x = o.seat.x; o.y = o.seat.y; o.mode = 'sit'; o.flip = o.seat.flip; }
-    else { o.mode = 'stand'; if (d) o.flip = d.x < o.x; }
+    else { o.mode = 'stand'; if (o.act === 'cafe') { o.sipAt = o.sipAt ?? t; const m = META.layers[S.zoneLevel(g, 'cafe') >= 3 ? 'cafe' : 'cart']; o.flip = m.wx < o.x; } else if (d) o.flip = d.x < o.x; }
+    if (o.act !== 'cafe') o.sipAt = undefined;
   }
 }
 
@@ -223,14 +279,44 @@ function drawLayer(name: string, pre = 'L_', alpha = 1) {
 const isCanopy = (layer: string) => /^(seat[LR]_s|entry\d_s)$/.test(layer);
 // screen rectangles of characters drawn this frame, to see through an umbrella that hides someone
 let charRects: { x: number; y: number; w: number; h: number; wy: number }[] = [];
-function drawChar(key: string, pose: string, x: number, y: number, flip: boolean, lift = 0) {
+// a frame with mud splashed on the lower body, cached per sprite frame
+const MUDDY: Record<string, HTMLCanvasElement> = {};
+function muddyFrame(key: string, i: number) {
+  const id = key + ':' + i; if (MUDDY[id]) return MUDDY[id];
+  const m = META.chars[key], im = IMG['S_' + key]; const c = document.createElement('canvas'); c.width = m.fw; c.height = m.fh; const x = c.getContext('2d')!;
+  x.drawImage(im, i * m.fw, 0, m.fw, m.fh, 0, 0, m.fw, m.fh); x.globalCompositeOperation = 'source-atop';
+  let r = 11 + key.length; const R = () => (r = r * 16807 % 2147483647) / 2147483647;
+  const top = m.ay * .22; x.fillStyle = 'rgba(92,62,36,.85)'; x.fillRect(0, m.ay * .66, m.fw, m.fh);
+  for (let n = 0; n < 44; n++) { x.globalAlpha = .55 + R() * .35; x.beginPath(); x.ellipse(R() * m.fw, top + R() * (m.ay - top), 4 + R() * 9, 3 + R() * 7, R() * 3, 0, 6.283); x.fill(); }
+  return (MUDDY[id] = c);
+}
+interface CharFx { cut?: number; mud?: boolean; noShadow?: boolean }
+function drawChar(key: string, pose: string, x: number, y: number, flip: boolean, lift = 0, fx: CharFx = {}) {
   const m = META.chars[key], im = IMG['S_' + key]; if (!m || !im?.width) return null;
   const i = Math.max(0, m.frames.indexOf(pose)); const k = cam.s * .5;    // sprites are 144 px/m, the base 72 px/m
   const [X, Y] = W2S(x, y); const w = m.fw * k, h = m.fh * k; if (X + w < 0 || X - w > VW || Y + h < 0 || Y - h > VH) return null;
-  ctx.save(); ctx.globalAlpha = .22; ctx.fillStyle = '#23361f'; ctx.beginPath(); ctx.ellipse(X, Y, w * .32, w * .1, 0, 0, 6.283); ctx.fill(); ctx.restore();
-  ctx.save(); ctx.translate(X, Y - lift); if (flip) ctx.scale(-1, 1);
-  ctx.drawImage(im, i * m.fw, 0, m.fw, m.fh, -m.ax * k, -m.ay * k, w, h); ctx.restore();
+  if (!fx.noShadow && !fx.cut) { ctx.save(); ctx.globalAlpha = .22; ctx.fillStyle = '#23361f'; ctx.beginPath(); ctx.ellipse(X, Y, w * .32, w * .1, 0, 0, 6.283); ctx.fill(); ctx.restore(); }
+  ctx.save(); ctx.translate(X, Y - lift);
+  if (fx.cut) { const cy = -m.ay * k * fx.cut; ctx.beginPath(); ctx.rect(-w * 2, -h * 3, w * 4, h * 3 + cy); ctx.clip(); }
+  if (flip) ctx.scale(-1, 1);
+  if (fx.mud) ctx.drawImage(muddyFrame(key, i), -m.ax * k, -m.ay * k, w, h);
+  else ctx.drawImage(im, i * m.fw, 0, m.fw, m.fh, -m.ax * k, -m.ay * k, w, h);
+  ctx.restore();
+  if (fx.cut) { const cy = Y - lift - m.ay * k * fx.cut; ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = Math.max(1, 2 * cam.s * 2); ctx.beginPath(); ctx.ellipse(X, cy, w * .34, w * .08, 0, 0, 6.283); ctx.stroke(); ctx.restore(); }
   return { x: X - (flip ? w - m.ax * k : m.ax * k), y: Y - m.ay * k - lift, w, h };
+}
+// placeholders until the cheer and coffee poses are sculpted: a small emoji by the hands
+function emojiAt(e: string, r: { x: number; y: number; w: number; h: number }, t: number, kind: number) {
+  const sz = Math.max(10, r.h * .16); ctx.save(); ctx.font = `${sz}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (kind === 0) ctx.fillText(e, r.x + r.w / 2, r.y - sz * .2 - Math.abs(Math.sin(t / 160)) * sz * .3);
+  else { ctx.globalAlpha = Math.floor(t / 2500) % 2 ? 1 : .0; ctx.fillText(e, r.x + r.w * .7, r.y + r.h * .45); }
+  ctx.restore();
+}
+function sparkle(r: { x: number; y: number; w: number; h: number }, t: number) {
+  ctx.save(); ctx.fillStyle = '#FFF6C8';
+  for (let i = 0; i < 5; i++) { const a = t / 300 + i * 1.26; const x = r.x + r.w / 2 + Math.cos(a) * r.w * .45, y = r.y + r.h * .45 + Math.sin(a * 1.3) * r.h * .35; const s = (2 + 2 * Math.abs(Math.sin(t / 200 + i))) * Math.max(1, cam.s * 2);
+    ctx.beginPath(); ctx.moveTo(x, y - s * 2); ctx.lineTo(x + s * .6, y); ctx.lineTo(x, y + s * 2); ctx.lineTo(x - s * .6, y); ctx.closePath(); ctx.fill(); ctx.beginPath(); ctx.moveTo(x - s * 2, y); ctx.lineTo(x, y + s * .6); ctx.lineTo(x + s * 2, y); ctx.lineTo(x, y - s * .6); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
 }
 function hidesSomeone(layer: string) {
   const m = META.layers[layer]; const ob = m.ob ?? [0, 0, m.w, m.h]; const [X, Y] = SC(m.x + ob[0], m.y + ob[1]); const w = ob[2] * cam.s, h = ob[3] * cam.s * .75;
@@ -271,9 +357,10 @@ function draw(t: number) {
   for (const s of SECTORS) {
     if (s.lv <= g.park) continue;
     let a0 = s.a0, a1 = s.a1; if (a1 <= a0) a1 += 360; const am = (a0 + a1) / 2 * Math.PI / 180, rm = (INNER_R + OUTER_R) / 2;
-    const [X, Y] = W2S(PARK_CENTER.x + Math.cos(am) * rm, PARK_CENTER.y + Math.sin(am) * rm);
+    let [X, Y] = W2S(PARK_CENTER.x + Math.cos(am) * rm, PARK_CENTER.y + Math.sin(am) * rm);
     const label = s.lv === g.park + 1 ? `🔒 ขยายสนาม Lv.${s.lv}` : `🔒 Lv.${s.lv}`;
     ctx.font = '600 13px -apple-system,sans-serif'; const tw = ctx.measureText(label).width + 20;
+    if (Y > 0 && Y < VH) X = Math.max(84 + tw / 2, Math.min(VW - 84 - tw / 2, X));
     ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.beginPath(); ctx.roundRect(X - tw / 2, Y - 14, tw, 28, 14); ctx.fill();
     ctx.fillStyle = '#5A5870'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, X, Y + 1);
     hits.push({ kind: 'expand', id: String(s.lv), x: X - tw / 2, y: Y - 14, w: tw, h: 28 });
@@ -297,8 +384,15 @@ function draw(t: number) {
   const items: { y: number; f: () => void }[] = [];
   charRects = [];
   for (const p of P) if (!p.flat) { const m = META.layers[p.layer]; const can = isCanopy(p.layer); items.push({ y: can ? m.wy - .6 : m.wy, f: () => { drawLayer(p.layer, 'L_', can && hidesSomeone(p.layer) ? .45 : 1); const [X, Y] = SC(m.x, m.y); hits.push({ kind: p.key === 'cafe' ? 'zone' : 'item', id: p.key === 'cafe' ? 'cafe' : p.key, x: X, y: Y, w: m.w * cam.s, h: m.h * cam.s }); } }); }
-  for (const d of dogs.values()) items.push({ y: d.y, f: () => { const lift = d.pose === 'run' ? Math.abs(Math.sin(d.phase)) * 6 * cam.s : 0; const r = drawChar(d.k, d.pose, d.x, d.y, d.flip, lift); if (r) { hits.push({ kind: 'dog', id: d.k, ...r }); charRects.push({ ...r, wy: d.y }); } } });
-  for (const o of owners.values()) items.push({ y: o.mode === 'sit' ? o.y - .05 : o.y - .01, f: () => { const pose = o.mode === 'sit' ? 'sit' : o.mode === 'run' ? 'run' : o.mode === 'walk' ? (Math.floor(o.phase) % 2 ? 'walkB' : 'walkA') : 'stand'; const r = drawChar('own_' + o.k, pose, o.x, o.y, o.flip); if (r) { hits.push({ kind: 'owner', id: o.k, ...r }); charRects.push({ ...r, wy: o.y }); } } });
+  for (const d of dogs.values()) if (!d.hidden) items.push({ y: d.y, f: () => { const lift = d.pose === 'run' ? Math.abs(Math.sin(d.phase)) * 6 * cam.s : 0;
+    const swim = d.act === 'swim' && inEll(POOL, d.x, d.y, .97);
+    const r = drawChar(d.k, d.pose, d.x, d.y, d.flip, lift, { cut: swim ? .36 : 0, mud: !!d.dirty });
+    if (r && d.shine && t < d.shine) sparkle(r, t); if (r) { hits.push({ kind: 'dog', id: d.k, ...r }); charRects.push({ ...r, wy: d.y }); } } });
+  for (const o of owners.values()) items.push({ y: o.mode === 'sit' ? o.y - .05 : o.y - .01, f: () => { const pose = o.mode === 'sit' ? 'sit' : o.mode === 'run' ? 'run' : o.mode === 'walk' ? (Math.floor(o.phase) % 2 ? 'walkB' : 'walkA') : 'stand';
+    const wading = o.act === 'wade' && inEll(POOL, o.x, o.y, .97); const cheer = o.act === 'cheer' && o.mode === 'stand';
+    const r = drawChar('own_' + o.k, pose, o.x, o.y, o.flip, cheer ? Math.abs(Math.sin(t / 160)) * 5 * cam.s : 0, { cut: wading ? .22 : 0 });
+    if (r && cheer) emojiAt('👏', r, t, 0);
+    if (r && o.act === 'cafe' && o.sipAt && o.mode === 'stand') emojiAt('☕', r, t, 1); if (r) { hits.push({ kind: 'owner', id: o.k, ...r }); charRects.push({ ...r, wy: o.y }); } } });
   items.sort((a, b) => b.y - a.y).forEach(i => i.f());
   if (g.lv.lights) lights(t);
   if (g.cafe) steam(t);
@@ -523,35 +617,23 @@ loadAll().then(() => {
 (window as any).__game = { walkable, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
 
-// ---------- sound: calm music (piano and music box take turns), forest ambience, soft effects
+// ---------- sound: only a soft coin, nature ambience, and an occasional quiet bark (all from files)
 const SOUND_KEY = 'pawparku.sound';
 let soundOn = localStorage.getItem(SOUND_KEY) !== 'off';
-let actx: AudioContext | null = null, master: GainNode | null = null, sfxGain: GainNode | null = null;
+let actx: AudioContext | null = null, master: GainNode | null = null;
 const bufs: Record<string, AudioBuffer> = {};
-async function loadBuf(name: string) { const r = await fetch(`audio/${name}.mp3`); bufs[name] = await actx!.decodeAudioData(await r.arrayBuffer()); }
+async function loadBuf(name: string) { try { const r = await fetch(`audio/${name}.mp3`); if (!r.ok) return; bufs[name] = await actx!.decodeAudioData(await r.arrayBuffer()); } catch { /* file not there yet */ } }
 function startAudio() {
   if (actx) { if (actx.state === 'suspended' && soundOn) actx.resume(); return; }
   const AC = (window as any).AudioContext || (window as any).webkitAudioContext; if (!AC) return;
   actx = new AC() as AudioContext; master = actx.createGain(); master.gain.value = soundOn ? 1 : 0; master.connect(actx.destination);
-  sfxGain = actx.createGain(); sfxGain.gain.value = .5; sfxGain.connect(master);
-  Promise.all(['piano', 'box', 'forest'].map(loadBuf)).then(() => { playAmbient(); playTrack(0); }).catch(() => {});
+  Promise.all(['forest', 'coin', 'bark'].map(loadBuf)).then(() => { if (bufs.forest) playAmbient(); scheduleBark(); });
 }
-function playAmbient() {
-  const s = actx!.createBufferSource(); s.buffer = bufs.forest; s.loop = true; const g = actx!.createGain(); g.gain.value = .22; s.connect(g).connect(master!); s.start();
-}
-const TRACKS = ['piano', 'box'];
-function playTrack(i: number, at = actx!.currentTime + .1) {
-  const b = bufs[TRACKS[i % 2]]; const s = actx!.createBufferSource(); s.buffer = b; const g = actx!.createGain();
-  g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(.38, at + 2); g.gain.setValueAtTime(.38, at + b.duration - 3); g.gain.linearRampToValueAtTime(0, at + b.duration);
-  s.connect(g).connect(master!); s.start(at);
-  const next = at + b.duration - 3; setTimeout(() => playTrack(i + 1, Math.max(next, actx!.currentTime + .05)), Math.max(0, (next - actx!.currentTime - 1) * 1000));
-}
-function tone(f: number, t0: number, dur: number, vol: number, type: OscillatorType = 'sine') {
-  if (!actx || !sfxGain || !soundOn) return; const o = actx.createOscillator(), g = actx.createGain(); o.type = type; o.frequency.value = f;
-  const t = actx.currentTime + t0; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .01); g.gain.exponentialRampToValueAtTime(.001, t + dur); o.connect(g).connect(sfxGain); o.start(t); o.stop(t + dur + .05);
-}
-function sfxCoin() { tone(1318, 0, .18, .5); tone(1760, .07, .3, .45); }
-function sfxUpgrade() { [523, 659, 784, 1046].forEach((f, i) => tone(f, i * .07, .5, .35, 'triangle')); tone(2093, .3, .8, .15); }
+function playAmbient() { const s = actx!.createBufferSource(); s.buffer = bufs.forest; s.loop = true; const g = actx!.createGain(); g.gain.value = .2; s.connect(g).connect(master!); s.start(); }
+function playBuf(name: string, vol: number, rate = 1) { if (!actx || !master || !soundOn || !bufs[name]) return; const s = actx.createBufferSource(); s.buffer = bufs[name]; s.playbackRate.value = rate; const g = actx.createGain(); g.gain.value = vol; s.connect(g).connect(master); s.start(); }
+function sfxCoin() { playBuf('coin', .3, .95 + Math.random() * .1); }
+function sfxUpgrade() { sfxCoin(); }
+function scheduleBark() { setTimeout(() => { if (dogs.size && !document.hidden) playBuf('bark', .12, .9 + Math.random() * .35); scheduleBark(); }, 35000 + Math.random() * 55000); }
 function setSound(on: boolean) { soundOn = on; localStorage.setItem(SOUND_KEY, on ? 'on' : 'off'); if (master && actx) master.gain.setTargetAtTime(on ? 1 : 0, actx.currentTime, .1); if (on) startAudio(); $('#b-sound').textContent = on ? '🔊' : '🔇'; }
 window.addEventListener('pointerdown', () => { if (soundOn) startAudio(); }, { capture: true });
 document.addEventListener('visibilitychange', () => { if (!actx) return; if (document.hidden) actx.suspend(); else if (soundOn) actx.resume(); });
