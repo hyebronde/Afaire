@@ -360,7 +360,7 @@ function draw(t: number) {
     let [X, Y] = W2S(PARK_CENTER.x + Math.cos(am) * rm, PARK_CENTER.y + Math.sin(am) * rm);
     const label = s.lv === g.park + 1 ? `🔒 ขยายสนาม Lv.${s.lv}` : `🔒 Lv.${s.lv}`;
     ctx.font = '600 13px -apple-system,sans-serif'; const tw = ctx.measureText(label).width + 20;
-    if (Y > 0 && Y < VH) X = Math.max(84 + tw / 2, Math.min(VW - 84 - tw / 2, X));
+    if (Y > -20 && Y < VH + 20) { X = Math.max(UIL + 14 + tw / 2, Math.min(UIR - 14 - tw / 2, X)); Y = Math.max(UIT + 22, Math.min(UIB - 22, Y)); }
     ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.beginPath(); ctx.roundRect(X - tw / 2, Y - 14, tw, 28, 14); ctx.fill();
     ctx.fillStyle = '#5A5870'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, X, Y + 1);
     hits.push({ kind: 'expand', id: String(s.lv), x: X - tw / 2, y: Y - 14, w: tw, h: 28 });
@@ -447,7 +447,7 @@ function updateHud(t: number) {
   const dailyReady = g.daily.ids.some(id => !g.daily.claimed.includes(id) && S.dailyDone(g, id));
   $('#dot-todo').style.display = dailyReady || S.openTodos(g).some(td => S.todoDoneNow(g, td.id)) ? 'block' : 'none';
   $('#dot-story').style.display = S.storyReady(g, now()) ? 'block' : 'none';
-  if (Math.floor(t / 500) !== Math.floor((t - 16) / 500)) { S.refreshDaily(g, now()); zoneBar(); if (sheetKind) refreshSheet(true); }
+  if (Math.floor(t / 500) !== Math.floor((t - 16) / 500)) { measureUI(); S.refreshDaily(g, now()); zoneBar(); if (sheetKind) refreshSheet(true); }
 }
 let lastZb = '';
 function setZb(h: string) { if (h !== lastZb) { lastZb = h; $('#zbar').innerHTML = h; } }
@@ -590,10 +590,27 @@ document.addEventListener('click', e => { const t = (e.target as HTMLElement).cl
 $('#coin-park').onclick = () => collectCoin('park'); $('#coin-cafe').onclick = () => collectCoin('cafe');
 $('#b-zone').onclick = () => openSheet('zones'); $('#b-dogs').onclick = () => openSheet('dogs'); $('#b-todo').onclick = () => openSheet('todo'); $('#b-deco').onclick = () => { zoneSel = 'park'; openSheet('zone:park'); };
 $('#s-todo').onclick = () => openSheet('todo'); $('#s-story').onclick = () => openStory(); $('#s-review').onclick = () => openSheet('todo');
-const homeS = () => DESK() ? sMin() * 1.05 : .42;
+const LAND = () => VW > VH;
+const homeS = () => DESK() ? sMin() * 1.05 : LAND() ? Math.max(sMin(), Math.min(.42, VH / 1400)) : .42;
 $('#b-home').onclick = () => { if (cam.s > sMin() * 1.3) cam.s = sMin(); else cam.s = homeS(); focusWorld(0, -1); };
 $('#scrim').onclick = closeSheet; $('#sheet-close').onclick = closeSheet;
-window.addEventListener('resize', () => { resize(); clampCam(); });
+// any change of window size (rotate, fold/unfold, Split View): resize and redraw in the same tick so the canvas never shows blank
+let rsTimer = 0, wasLand: boolean | null = null, UIL = 84, UIR = 9999, UIT = 120, UIB = 9999;
+// free horizontal band for canvas labels, between the left buttons (sound, or the rail in landscape) and the right column
+function measureUI() {
+  const r = (q: string) => document.querySelector(q)!.getBoundingClientRect();
+  const bar = r('#bar'), snd = r('#b-sound'), side = r('.side');
+  UIL = Math.max(snd.right, bar.height > bar.width ? bar.right : 0); UIR = side.width ? side.left : VW;
+  UIT = r('#hud .cap').bottom; UIB = Math.min(r('#zbar').top, bar.height > bar.width ? VH : bar.top);
+}
+function onResize() {
+  const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h || (w === VW && h === VH && Math.min(2, window.devicePixelRatio || 1) === DPR)) return;
+  document.body.classList.add('rs'); clearTimeout(rsTimer); rsTimer = window.setTimeout(() => document.body.classList.remove('rs'), 350);
+  resize(); const land = LAND(); if (wasLand !== null && land !== wasLand && META) cam.s = homeS(); wasLand = land; clampCam(); measureUI(); if (META) { draw(performance.now()); placeOverlays(); }
+}
+window.addEventListener('resize', onResize); window.addEventListener('orientationchange', onResize);
+window.visualViewport?.addEventListener('resize', onResize);
+if ('ResizeObserver' in window) new ResizeObserver(onResize).observe(cv);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { closeSheet(); $('#storywrap').classList.remove('on'); return; }
   if ((e.target as HTMLElement).tagName === 'INPUT') return;
@@ -607,7 +624,7 @@ setInterval(save, 5000);
 
 resize(); hydrateIcons(document);
 loadAll().then(() => {
-  cam.s = homeS(); focusWorld(0, -1);
+  cam.s = homeS(); focusWorld(0, -1); wasLand = LAND(); measureUI();
   document.body.classList.add('ready'); zoneBar();
   if (awayAdded >= 1) toast(`ระหว่างที่ไม่อยู่ เหรียญสะสม ${fmt(awayAdded)} รอให้เก็บ`);
   BLK = blockers();
