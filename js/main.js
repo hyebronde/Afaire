@@ -1484,6 +1484,12 @@ else
 $('#scrim').onclick = closeSheet;
 $('#sheet-close').onclick = closeSheet;
 // any change of window size (rotate, fold/unfold, Split View): resize and redraw in the same tick so the canvas never shows blank
+// iPhone Duo keeps a system column (clock, battery) beside the app: the screen is wider than the window by ~84 pt
+function sideColumn() {
+    const sw = Math.max(screen.width, screen.height), sh = Math.min(screen.width, screen.height);
+    const full = window.innerWidth > window.innerHeight ? sw : sh;
+    document.body.classList.toggle('sidecol', full - window.innerWidth > 40 && full - window.innerWidth < 140);
+}
 let rsTimer = 0, wasLand = null, UIL = 84, UIR = 9999, UIT = 120, UIB = 9999;
 // free horizontal band for canvas labels, between the left buttons (sound, or the rail in landscape) and the right column
 function measureUI() {
@@ -1501,6 +1507,7 @@ function onResize() {
     document.body.classList.add('rs');
     clearTimeout(rsTimer);
     rsTimer = window.setTimeout(() => document.body.classList.remove('rs'), 350);
+    sideColumn();
     resize();
     const land = LAND();
     if (wasLand !== null && land !== wasLand && META)
@@ -1565,6 +1572,7 @@ loadAll().then(() => {
     focusWorld(0, -1);
     wasLand = LAND();
     measureUI();
+    sideColumn();
     document.body.classList.add('ready');
     zoneBar();
     if (awayAdded >= 1)

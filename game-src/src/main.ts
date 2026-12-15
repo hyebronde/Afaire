@@ -595,6 +595,12 @@ const homeS = () => DESK() ? sMin() * 1.05 : LAND() ? Math.max(sMin(), Math.min(
 $('#b-home').onclick = () => { if (cam.s > sMin() * 1.3) cam.s = sMin(); else cam.s = homeS(); focusWorld(0, -1); };
 $('#scrim').onclick = closeSheet; $('#sheet-close').onclick = closeSheet;
 // any change of window size (rotate, fold/unfold, Split View): resize and redraw in the same tick so the canvas never shows blank
+// iPhone Duo keeps a system column (clock, battery) beside the app: the screen is wider than the window by ~84 pt
+function sideColumn() {
+  const sw = Math.max(screen.width, screen.height), sh = Math.min(screen.width, screen.height);
+  const full = window.innerWidth > window.innerHeight ? sw : sh;
+  document.body.classList.toggle('sidecol', full - window.innerWidth > 40 && full - window.innerWidth < 140);
+}
 let rsTimer = 0, wasLand: boolean | null = null, UIL = 84, UIR = 9999, UIT = 120, UIB = 9999;
 // free horizontal band for canvas labels, between the left buttons (sound, or the rail in landscape) and the right column
 function measureUI() {
@@ -606,7 +612,7 @@ function measureUI() {
 function onResize() {
   const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h || (w === VW && h === VH && Math.min(2, window.devicePixelRatio || 1) === DPR)) return;
   document.body.classList.add('rs'); clearTimeout(rsTimer); rsTimer = window.setTimeout(() => document.body.classList.remove('rs'), 350);
-  resize(); const land = LAND(); if (wasLand !== null && land !== wasLand && META) cam.s = homeS(); wasLand = land; clampCam(); measureUI(); if (META) { draw(performance.now()); placeOverlays(); }
+  sideColumn(); resize(); const land = LAND(); if (wasLand !== null && land !== wasLand && META) cam.s = homeS(); wasLand = land; clampCam(); measureUI(); if (META) { draw(performance.now()); placeOverlays(); }
 }
 window.addEventListener('resize', onResize); window.addEventListener('orientationchange', onResize);
 window.visualViewport?.addEventListener('resize', onResize);
@@ -624,7 +630,7 @@ setInterval(save, 5000);
 
 resize(); hydrateIcons(document);
 loadAll().then(() => {
-  cam.s = homeS(); focusWorld(0, -1); wasLand = LAND(); measureUI();
+  cam.s = homeS(); focusWorld(0, -1); wasLand = LAND(); measureUI(); sideColumn();
   document.body.classList.add('ready'); zoneBar();
   if (awayAdded >= 1) toast(`ระหว่างที่ไม่อยู่ เหรียญสะสม ${fmt(awayAdded)} รอให้เก็บ`);
   BLK = blockers();
