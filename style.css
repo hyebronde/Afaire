@@ -1,5 +1,5 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;overflow:hidden;background:#72B04E;font-family:-apple-system,'SF Pro Text','Noto Sans Thai',sans-serif;color:#3B3A45;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;position:fixed;inset:0;width:100%;touch-action:none;background:#72B04E;font-family:-apple-system,'SF Pro Text','Noto Sans Thai',sans-serif;color:#3B3A45;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
 :root{--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px);--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px)}
 #stage{position:fixed;inset:0;overflow:hidden;background:#72B04E}
@@ -96,10 +96,10 @@ h3{margin:0;font-size:18px}.sub{font-size:12.5px;color:#8A889C;margin:3px 0 10px
   #keys{display:block;position:absolute;left:calc(var(--sl) + 14px);bottom:calc(var(--sb) + 14px);top:auto;max-width:300px;z-index:2;font-size:11.5px;color:#fff;background:rgba(30,45,30,.45);border-radius:12px;padding:6px 10px;pointer-events:none}
 }
 /* iPhone Duo: the system column on the right is outside the app; fade the park softly into its colour */
-#edgefade{display:none;position:absolute;top:0;bottom:0;right:0;width:110px;z-index:1;pointer-events:none;
-  background:linear-gradient(90deg,rgba(114,176,78,0) 0%,rgba(114,176,78,.25) 40%,rgba(114,176,78,.7) 75%,#72B04E 100%);
-  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
-  -webkit-mask-image:linear-gradient(90deg,transparent,rgba(0,0,0,.6) 45%,#000 85%);mask-image:linear-gradient(90deg,transparent,rgba(0,0,0,.6) 45%,#000 85%)}
+#edgefade{display:none;position:absolute;top:0;bottom:0;right:0;width:34px;z-index:1;pointer-events:none;
+  background:linear-gradient(90deg,rgba(114,176,78,0) 0%,rgba(114,176,78,.35) 60%,#72B04E 100%);
+  -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 70%);mask-image:linear-gradient(90deg,transparent,#000 70%)}
 body.sidecol #edgefade{display:block}
 
 /* cinematic look, drawn over the park in screen space (the top of the screen is the far side of the park):

@@ -1338,19 +1338,26 @@ function drawMyDog(t) {
         sparkle(r, t);
     const ev = evs.find(e => e.id === m.task);
     const label = `${g.my.name}${ev ? (ev.type === 'sick' ? ' 🩹' : ' 💨') : ''}`;
-    ctx.save();
-    ctx.font = `700 ${Math.round(Math.max(11, Math.min(15, 26 * cam.s)))}px -apple-system,sans-serif`;
-    const tw = ctx.measureText(label).width + 14, th = Math.max(17, Math.min(22, 36 * cam.s));
-    const X = r.x + r.w / 2, Y = r.y + r.h * .12 - th - 2;
-    ctx.fillStyle = '#7B6CF6';
-    ctx.beginPath();
-    ctx.roundRect(X - tw / 2, Y, tw, th, th / 2);
-    ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, X, Y + th / 2 + 1);
-    ctx.restore();
+    LATE.push(() => {
+        ctx.save();
+        ctx.font = `700 ${Math.round(Math.max(11, Math.min(15, 26 * cam.s)))}px -apple-system,sans-serif`;
+        const tw = ctx.measureText(label).width + 14, th = Math.max(17, Math.min(22, 36 * cam.s));
+        const X = r.x + r.w / 2;
+        let Y = r.y + r.h * .12 - th - 2;
+        const tb = () => ({ x: X - tw / 2, y: Y, w: tw, h: th });
+        const coins = ['#coin-park', '#coin-cafe'].map(q => $(q)).filter(e => e.style.display !== 'none').map(e => { const q = e.getBoundingClientRect(); return { x: q.left, y: q.top, w: q.width, h: q.height }; });
+        if (coins.some(c => hitBox(c, tb(), 2)))
+            Y = r.y + r.h + 2; // a coin bubble sits over the tag: show it under the paws instead
+        ctx.fillStyle = '#7B6CF6';
+        ctx.beginPath();
+        ctx.roundRect(X - tw / 2, Y, tw, th, th / 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, X, Y + th / 2 + 1);
+        ctx.restore();
+    });
 }
 const EV_LV = { fight: 1, sick: 1, lost: 2, vip: 3 };
 const EV_XP = { fight: 2, sick: 3, lost: 3, vip: 6 };
@@ -2356,7 +2363,43 @@ function sectorPath(lv) {
     ctx.closePath();
     return s;
 }
-// kingdom areas: shaded with a lock until the main park reaches their level, then a name sign
+let LATE = []; // map labels + my dog's tag, drawn over everything after the depth-sorted pass
+let LBL = [];
+const hitBox = (a, b, pad = 4) => a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad;
+function reserveFrame() {
+    LBL = [];
+    for (const q of ['#hud .cap', '#b-sound', '.side', '#bar', '#zbar', '#b-home', '#coin-park', '#coin-cafe', '#review', '#tip.on', '#toast.on']) {
+        const el2 = document.querySelector(q);
+        if (!el2 || el2.offsetParent === null && q !== '#hud .cap')
+            continue;
+        const r = el2.getBoundingClientRect();
+        if (r.width && r.height)
+            LBL.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+    }
+    if (myDog && g.my) {
+        const [X, Y] = W2S(myDog.x, myDog.y, .95);
+        LBL.push({ x: X - 45, y: Y - 26, w: 90, h: 28 });
+    }
+    for (const ev of evs) {
+        const tg = evTarget(ev);
+        if (!tg)
+            continue;
+        const [X, Y] = W2S(tg[0], tg[1], 1.2);
+        LBL.push({ x: X - 60, y: Y - 50, w: 120, h: 70 });
+    }
+}
+function placeBox(cx, cy, w, h) {
+    for (const k of [0, -1, 1, -2, 2, -3]) {
+        const b = { x: cx - w / 2, y: cy - h / 2 + k * (h + 6), w, h };
+        if (b.x < 4 || b.x + b.w > VW - 4 || b.y < 4 || b.y + b.h > VH - 4)
+            continue;
+        if (!LBL.some(o => hitBox(o, b))) {
+            LBL.push(b);
+            return b;
+        }
+    }
+    return null;
+}
 function drawAreas() {
     for (const a of AREAS) {
         const locked = g.park < a.lv;
@@ -2379,16 +2422,20 @@ function drawAreas() {
         }
         if (!locked && AART[a.key])
             continue; // built-out areas get their sign at the front rim, drawn over everything (areaSign)
-        areaSign(a, locked, a.c[1]);
+        LATE.push(() => areaSign(a, locked, a.c[1]));
     }
 }
 function areaSign(a, locked, wy) {
-    const [X, Y] = W2S(a.c[0], wy);
-    if (X < -200 || X > VW + 200 || Y < -60 || Y > VH + 60)
+    const [X0, Y0] = W2S(a.c[0], wy);
+    if (X0 < -200 || X0 > VW + 200 || Y0 < -60 || Y0 > VH + 60)
         return;
     const label = locked ? `🔒 ${a.name} · สนาม Lv.${a.lv}` : a.name;
     ctx.font = '600 13px -apple-system,sans-serif';
     const tw = ctx.measureText(label).width + 22;
+    const bx = placeBox(X0, Y0, tw, 30);
+    if (!bx)
+        return;
+    const X = bx.x + tw / 2, Y = bx.y + 15;
     ctx.fillStyle = 'rgba(255,255,255,.93)';
     ctx.beginPath();
     ctx.roundRect(X - tw / 2, Y - 15, tw, 30, 15);
@@ -2451,6 +2498,8 @@ function drawLockShade() {
 }
 function draw(t) {
     hits = [];
+    LATE = [];
+    reserveFrame();
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.fillStyle = '#4E7044';
     ctx.fillRect(0, 0, VW, VH);
@@ -2481,31 +2530,39 @@ function draw(t) {
     drawAreas();
     // locked slices: shaded with a dashed fence and the level that opens them
     drawLockShade();
-    for (const s of SECTORS) {
-        if (s.lv <= g.park)
-            continue;
-        let a0 = s.a0, a1 = s.a1;
-        if (a1 <= a0)
-            a1 += 360;
-        const am = (a0 + a1) / 2 * Math.PI / 180, rm = (INNER_R + OUTER_R) / 2;
-        let [X, Y] = W2S(PARK_CENTER.x + Math.cos(am) * rm, PARK_CENTER.y + Math.sin(am) * rm);
-        const label = s.lv === g.park + 1 ? `🔒 ขยายสนาม Lv.${s.lv}` : `🔒 Lv.${s.lv}`;
-        ctx.font = '600 13px -apple-system,sans-serif';
-        const tw = ctx.measureText(label).width + 20;
-        if (Y > -20 && Y < VH + 20) {
-            X = Math.max(UIL + 14 + tw / 2, Math.min(UIR - 14 - tw / 2, X));
-            Y = Math.max(UIT + 22, Math.min(UIB - 22, Y));
+    const lateSectors = () => {
+        for (const s of [...SECTORS].sort((p, q) => p.lv - q.lv)) {
+            if (s.lv <= g.park)
+                continue;
+            let a0 = s.a0, a1 = s.a1;
+            if (a1 <= a0)
+                a1 += 360;
+            const am = (a0 + a1) / 2 * Math.PI / 180, rm = (INNER_R + OUTER_R) / 2;
+            let [X, Y] = W2S(PARK_CENTER.x + Math.cos(am) * rm, PARK_CENTER.y + Math.sin(am) * rm);
+            const label = s.lv === g.park + 1 ? `🔒 ขยายสนาม Lv.${s.lv}` : `🔒 Lv.${s.lv}`;
+            ctx.font = '600 13px -apple-system,sans-serif';
+            const tw = ctx.measureText(label).width + 20;
+            if (Y > -20 && Y < VH + 20) {
+                X = Math.max(UIL + 14 + tw / 2, Math.min(UIR - 14 - tw / 2, X));
+                Y = Math.max(UIT + 22, Math.min(UIB - 22, Y));
+            }
+            const bx = placeBox(X, Y, tw, 28);
+            if (!bx)
+                continue;
+            X = bx.x + tw / 2;
+            Y = bx.y + 14;
+            ctx.fillStyle = 'rgba(255,255,255,.92)';
+            ctx.beginPath();
+            ctx.roundRect(X - tw / 2, Y - 14, tw, 28, 14);
+            ctx.fill();
+            ctx.fillStyle = '#5A5870';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(label, X, Y + 1);
+            hits.push({ kind: 'expand', id: String(s.lv), x: X - tw / 2, y: Y - 14, w: tw, h: 28 });
         }
-        ctx.fillStyle = 'rgba(255,255,255,.92)';
-        ctx.beginPath();
-        ctx.roundRect(X - tw / 2, Y - 14, tw, 28, 14);
-        ctx.fill();
-        ctx.fillStyle = '#5A5870';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, X, Y + 1);
-        hits.push({ kind: 'expand', id: String(s.lv), x: X - tw / 2, y: Y - 14, w: tw, h: 28 });
-    }
+    };
+    LATE.unshift(lateSectors);
     const P = placed();
     buildNav();
     P.forEach(p => { if (!p.flat && META.layers[p.layer]?.g)
@@ -2636,6 +2693,8 @@ function draw(t) {
                 }
             } });
     items.sort((a, b) => b.y - a.y).forEach(i => i.f());
+    for (const f of LATE)
+        f();
     drawRaceSign(t);
     drawEvents(t);
     if (g.lv.lights)
@@ -2712,8 +2771,10 @@ function placeOverlays() {
             b.style.display = 'none';
             continue;
         }
-        const [X, Y] = coinAt(z);
+        const [X0, Y0] = coinAt(z);
         b.style.display = 'flex';
+        const hw = (b.offsetWidth || 80) / 2 + 6; // keep the whole bubble on screen and clear of the bars
+        const X = Math.max(UIL + hw, Math.min(UIR - hw, X0)), Y = Math.max(UIT + (b.offsetHeight || 40) + 6, Math.min(UIB - 6, Y0));
         b.style.left = X + 'px';
         b.style.top = Y + 'px';
         b.classList.toggle('full', g.pending[z] >= S.zoneRate(g, z) * OFFLINE_CAP_MIN * .999);
@@ -2723,9 +2784,10 @@ function placeOverlays() {
     const t = performance.now();
     if (reviewShow && t < reviewShow.until && owners.has(reviewShow.k)) {
         const o = owners.get(reviewShow.k);
-        const [X, Y] = W2S(o.x, o.y, 1.6);
+        const [X, Y0] = W2S(o.x, o.y, 1.6);
+        const Y = Math.max(UIT + rv.offsetHeight + 8, Y0);
         rv.style.display = 'block';
-        rv.style.left = X + 'px';
+        rv.style.left = Math.max(100, Math.min(VW - 100, X)) + 'px';
         rv.style.top = Y + 'px';
         rv.innerHTML = `${DOGS[reviewShow.k].owner} (เจ้าของ ${DOGS[reviewShow.k].name}): “${reviewShow.text}”`;
     }
@@ -3244,6 +3306,16 @@ function onResize() {
 }
 window.addEventListener('resize', onResize);
 window.addEventListener('orientationchange', onResize);
+// iOS can leave the page scrolled (after the keyboard for the dog's name, or pulling down the system panels): snap back
+const unscroll = () => { if ((window.scrollX || window.scrollY) && document.activeElement?.tagName !== 'INPUT')
+    window.scrollTo(0, 0); };
+window.addEventListener('scroll', unscroll, { passive: true });
+window.visualViewport?.addEventListener('scroll', unscroll);
+document.addEventListener('focusout', () => setTimeout(() => { window.scrollTo(0, 0); onResize(); }, 60));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) {
+    window.scrollTo(0, 0);
+    onResize();
+} });
 window.visualViewport?.addEventListener('resize', onResize);
 if ('ResizeObserver' in window)
     new ResizeObserver(onResize).observe(cv);
