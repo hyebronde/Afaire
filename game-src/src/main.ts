@@ -536,7 +536,7 @@ function drawMyDog(t: number) {
   const label = `${g.my.name}${ev ? (ev.type === 'sick' ? ' 🩹' : ' 💨') : ''}`;
   LATE.push(() => {   // name tag goes on top of trees and people walking in front, like the other labels
     ctx.save(); ctx.font = `700 ${Math.round(Math.max(11, Math.min(15, 26 * cam.s)))}px -apple-system,sans-serif`; const tw = ctx.measureText(label).width + 14, th = Math.max(17, Math.min(22, 36 * cam.s));
-    const X = r.x + r.w / 2; let Y = r.y + r.h * .12 - th - 2;
+    const X = Math.max(UIL + tw / 2 + 4, Math.min(UIR - tw / 2 - 4, r.x + r.w / 2)); let Y = r.y + r.h * .12 - th - 2;
     const tb = () => ({ x: X - tw / 2, y: Y, w: tw, h: th });
     const coins = ['#coin-park', '#coin-cafe'].map(q => $(q)).filter(e => e.style.display !== 'none').map(e => { const q = e.getBoundingClientRect(); return { x: q.left, y: q.top, w: q.width, h: q.height }; });
     if (coins.some(c => hitBox(c, tb(), 2))) Y = r.y + r.h + 2;          // a coin bubble sits over the tag: show it under the paws instead
@@ -887,7 +887,7 @@ const hitBox = (a: Box, b: Box, pad = 4) => a.x < b.x + b.w + pad && b.x < a.x +
 function reserveFrame() {
   LBL = [];
   for (const q of ['#hud .cap', '#b-sound', '.side', '#bar', '#zbar', '#b-home', '#coin-park', '#coin-cafe', '#review', '#tip.on', '#toast.on']) {
-    const el2 = document.querySelector(q) as HTMLElement | null; if (!el2 || el2.offsetParent === null && q !== '#hud .cap') continue;
+    const el2 = document.querySelector(q) as HTMLElement | null; if (!el2 || getComputedStyle(el2).display === 'none') continue;
     const r = el2.getBoundingClientRect(); if (r.width && r.height) LBL.push({ x: r.left, y: r.top, w: r.width, h: r.height });
   }
   if (myDog && g.my) { const [X, Y] = W2S(myDog.x, myDog.y, .95); LBL.push({ x: X - 45, y: Y - 26, w: 90, h: 28 }); }
@@ -939,7 +939,7 @@ function drawLockShade() {
   const [X, Y] = SC(0, 0); ctx.drawImage(shadeCv, X, Y, 2736 * cam.s, 3816 * cam.s);
 }
 function draw(t: number) {
-  hits = []; LATE = []; reserveFrame(); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  unscrollStage(); hits = []; LATE = []; reserveFrame(); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.fillStyle = '#4E7044'; ctx.fillRect(0, 0, VW, VH);
   if (KING) for (let j = 0; j * 1024 < KING.res[1]; j++) for (let i = 0; i * 1024 < KING.res[0]; i++) {
     const im = IMG[`K_${j}_${i}`]; if (!im?.width) continue; const [X, Y] = SC(KOFF[0] + i * 1024 * KSC, KOFF[1] + j * 1024 * KSC); const w = im.width * KSC * cam.s, h = im.height * KSC * cam.s;
@@ -1056,7 +1056,7 @@ function placeOverlays() {
     b.classList.toggle('full', g.pending[z] >= S.zoneRate(g, z) * OFFLINE_CAP_MIN * .999); b.querySelector('b')!.textContent = fmt(p);
   }
   const rv = $('#review'); const t = performance.now();
-  if (reviewShow && t < reviewShow.until && owners.has(reviewShow.k)) { const o = owners.get(reviewShow.k)!; const [X, Y0] = W2S(o.x, o.y, 1.6); const Y = Math.max(UIT + rv.offsetHeight + 8, Y0); rv.style.display = 'block'; rv.style.left = Math.max(100, Math.min(VW - 100, X)) + 'px'; rv.style.top = Y + 'px'; rv.innerHTML = `${DOGS[reviewShow.k].owner} (เจ้าของ ${DOGS[reviewShow.k].name}): “${reviewShow.text}”`; }
+  if (reviewShow && t < reviewShow.until && owners.has(reviewShow.k)) { const o = owners.get(reviewShow.k)!; const [X, Y0] = W2S(o.x, o.y, 1.6); const Y = Math.max(UIT + rv.offsetHeight + 8, Y0); rv.style.display = 'block'; const hw = rv.offsetWidth / 2 + 6; rv.style.left = Math.max(UIL + hw, Math.min(UIR - hw, X)) + 'px'; rv.style.top = Y + 'px'; rv.innerHTML = `${DOGS[reviewShow.k].owner} (เจ้าของ ${DOGS[reviewShow.k].name}): “${reviewShow.text}”`; }
   else { rv.style.display = 'none'; if (t > nextReview) { const bad = S.reviews(g).filter(r => !r.good && owners.has(r.who)); if (bad.length) { const r = bad[Math.floor(rnd() * bad.length)]; reviewShow = { k: r.who, text: r.text + ' 😕', until: t + 6000 }; } nextReview = t + 22000; } }
   if (tipDog) { const d = dogs.get(tipDog); const tp = $('#tip'); if (!d) { tp.classList.remove('on'); tipDog = null; } else { const [X, Y] = W2S(d.x, d.y, .9); tp.style.left = Math.max(90, Math.min(VW - 90, X)) + 'px'; tp.style.top = Y + 'px'; } }
 }
@@ -1245,7 +1245,11 @@ function onResize() {
 window.addEventListener('resize', onResize); window.addEventListener('orientationchange', onResize);
 // iOS can leave the page scrolled (after the keyboard for the dog's name, or pulling down the system panels): snap back
 const unscroll = () => { if ((window.scrollX || window.scrollY) && (document.activeElement as HTMLElement)?.tagName !== 'INPUT') window.scrollTo(0, 0); };
-window.addEventListener('scroll', unscroll, { passive: true }); window.visualViewport?.addEventListener('scroll', unscroll);
+window.addEventListener('scroll', unscroll, { passive: true });
+// the stage itself must never scroll either: a closed sheet sits just below the screen, and iOS may scroll the stage to show it
+// (that is what pushed the whole game up and left a green band at the bottom)
+function unscrollStage() { const st = document.getElementById('stage'); if (st && (st.scrollTop || st.scrollLeft)) { st.scrollTop = 0; st.scrollLeft = 0; } }
+document.addEventListener('scroll', unscrollStage, { capture: true, passive: true }); window.visualViewport?.addEventListener('scroll', unscroll);
 document.addEventListener('focusout', () => setTimeout(() => { window.scrollTo(0, 0); onResize(); }, 60));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { window.scrollTo(0, 0); onResize(); } });
 window.visualViewport?.addEventListener('resize', onResize);
@@ -1287,7 +1291,7 @@ function simCheck(sec: number) {
   }
   return { lockedSamples: locked, maxInObjectSec: +(maxIn / 1000).toFixed(1), whereIn, maxStuckSec: +(maxStill / 1000).toFixed(1), worst, agents: dogs.size + owners.size };
 }
-(window as any).__game = { frameURL, hitsNow: () => hits, w2s: (x: number, y: number) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v: number) { nextEv = v; }, dragTest: (k: string, x: number, y: number) => { const ev = evs.find(e => e.a === k); if (!ev) return; dragEv = ev.id; const d = dogs.get(ev.a as DogKey)!; d.x = x; d.y = y; dragEnd(); }, raceTick, SEATS, get race() { return race; }, set nextRace(v: number) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
+(window as any).__game = { frameURL, hitsNow: () => hits, w2s: (x: number, y: number) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v: number) { nextEv = v; }, dragTest: (k: string, x: number, y: number) => { const ev = evs.find(e => e.a === k); if (!ev) return; dragEv = ev.id; const d = dogs.get(ev.a as DogKey)!; d.x = x; d.y = y; dragEnd(); }, raceTick, SEATS, get race() { return race; }, set nextRace(v: number) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get LBL() { return LBL; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
 
 // ---------- sound: only a soft coin, nature ambience, and an occasional quiet bark (all from files)

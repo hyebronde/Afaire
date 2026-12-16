@@ -1342,7 +1342,7 @@ function drawMyDog(t) {
         ctx.save();
         ctx.font = `700 ${Math.round(Math.max(11, Math.min(15, 26 * cam.s)))}px -apple-system,sans-serif`;
         const tw = ctx.measureText(label).width + 14, th = Math.max(17, Math.min(22, 36 * cam.s));
-        const X = r.x + r.w / 2;
+        const X = Math.max(UIL + tw / 2 + 4, Math.min(UIR - tw / 2 - 4, r.x + r.w / 2));
         let Y = r.y + r.h * .12 - th - 2;
         const tb = () => ({ x: X - tw / 2, y: Y, w: tw, h: th });
         const coins = ['#coin-park', '#coin-cafe'].map(q => $(q)).filter(e => e.style.display !== 'none').map(e => { const q = e.getBoundingClientRect(); return { x: q.left, y: q.top, w: q.width, h: q.height }; });
@@ -2370,7 +2370,7 @@ function reserveFrame() {
     LBL = [];
     for (const q of ['#hud .cap', '#b-sound', '.side', '#bar', '#zbar', '#b-home', '#coin-park', '#coin-cafe', '#review', '#tip.on', '#toast.on']) {
         const el2 = document.querySelector(q);
-        if (!el2 || el2.offsetParent === null && q !== '#hud .cap')
+        if (!el2 || getComputedStyle(el2).display === 'none')
             continue;
         const r = el2.getBoundingClientRect();
         if (r.width && r.height)
@@ -2497,6 +2497,7 @@ function drawLockShade() {
     ctx.drawImage(shadeCv, X, Y, 2736 * cam.s, 3816 * cam.s);
 }
 function draw(t) {
+    unscrollStage();
     hits = [];
     LATE = [];
     reserveFrame();
@@ -2787,7 +2788,8 @@ function placeOverlays() {
         const [X, Y0] = W2S(o.x, o.y, 1.6);
         const Y = Math.max(UIT + rv.offsetHeight + 8, Y0);
         rv.style.display = 'block';
-        rv.style.left = Math.max(100, Math.min(VW - 100, X)) + 'px';
+        const hw = rv.offsetWidth / 2 + 6;
+        rv.style.left = Math.max(UIL + hw, Math.min(UIR - hw, X)) + 'px';
         rv.style.top = Y + 'px';
         rv.innerHTML = `${DOGS[reviewShow.k].owner} (เจ้าของ ${DOGS[reviewShow.k].name}): “${reviewShow.text}”`;
     }
@@ -3310,6 +3312,13 @@ window.addEventListener('orientationchange', onResize);
 const unscroll = () => { if ((window.scrollX || window.scrollY) && document.activeElement?.tagName !== 'INPUT')
     window.scrollTo(0, 0); };
 window.addEventListener('scroll', unscroll, { passive: true });
+// the stage itself must never scroll either: a closed sheet sits just below the screen, and iOS may scroll the stage to show it
+// (that is what pushed the whole game up and left a green band at the bottom)
+function unscrollStage() { const st = document.getElementById('stage'); if (st && (st.scrollTop || st.scrollLeft)) {
+    st.scrollTop = 0;
+    st.scrollLeft = 0;
+} }
+document.addEventListener('scroll', unscrollStage, { capture: true, passive: true });
 window.visualViewport?.addEventListener('scroll', unscroll);
 document.addEventListener('focusout', () => setTimeout(() => { window.scrollTo(0, 0); onResize(); }, 60));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) {
@@ -3423,7 +3432,7 @@ function simCheck(sec) {
     return { lockedSamples: locked, maxInObjectSec: +(maxIn / 1000).toFixed(1), whereIn, maxStuckSec: +(maxStill / 1000).toFixed(1), worst, agents: dogs.size + owners.size };
 }
 window.__game = { frameURL, hitsNow: () => hits, w2s: (x, y) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v) { nextEv = v; }, dragTest: (k, x, y) => { const ev = evs.find(e => e.a === k); if (!ev)
-        return; dragEv = ev.id; const d = dogs.get(ev.a); d.x = x; d.y = y; dragEnd(); }, raceTick, SEATS, get race() { return race; }, set nextRace(v) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
+        return; dragEv = ev.id; const d = dogs.get(ev.a); d.x = x; d.y = y; dragEnd(); }, raceTick, SEATS, get race() { return race; }, set nextRace(v) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get LBL() { return LBL; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator)
     navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => { });
 // ---------- sound: only a soft coin, nature ambience, and an occasional quiet bark (all from files)

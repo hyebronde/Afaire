@@ -12,7 +12,7 @@ async def run(p,w,h,tag):
     await pg.evaluate('__game.g.last -= 10*60000'); await pg.wait_for_timeout(600)
     await pg.click('#coin-park',force=True); await pg.wait_for_timeout(300)
     m=await pg.evaluate('__game.g.money'); assert m>=1700, m
-    await pg.click('#zbar .btn'); await pg.wait_for_timeout(400)  # park zone sheet
+    await pg.evaluate("__game.act('zone:park')"); await pg.wait_for_timeout(400)  # park zone sheet
     await shot('2park')
     await pg.click('#sheet-close'); await pg.wait_for_timeout(300)
     await pg.evaluate("__game.act('build')"); await pg.wait_for_timeout(300)

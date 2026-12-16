@@ -2,7 +2,7 @@
 html,body{margin:0;height:100%;overflow:hidden;position:fixed;inset:0;width:100%;touch-action:none;background:#72B04E;font-family:-apple-system,'SF Pro Text','Noto Sans Thai',sans-serif;color:#3B3A45;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
 :root{--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px);--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px)}
-#stage{position:fixed;inset:0;overflow:hidden;background:#72B04E}
+#stage{position:fixed;inset:0;overflow:hidden;overflow:clip;background:#72B04E}
 body.rs *{transition:none!important}
 #world{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
 body:not(.ready) #stage>*:not(#world){opacity:0}
