@@ -2,7 +2,7 @@
 import { AREAS, CAFE_BUILD, DAILY, DOG_ORDER, DOGS, INNER_R, ITEMS, OFFLINE_CAP_MIN, OUTER_R, PARK_CENTER, PARK_MAX, PARK_UNLOCK, SAVE_KEY, SECTORS, TODOS, ZONES } from './data.js';
 import * as S from './sim.js';
 const AART = {};
-const AG_READY = false, PIT_READY = false; // agility field + ball-pit play still being animated
+const AG_READY = true, PIT_READY = true; // agility field + ball-pit play still being animated
 const BUILT = ['cafe', 'race', 'water', 'festival', ...(AG_READY ? ['agility'] : [])]; // areas whose contents have been modelled
 const XMAS_AREAS = ['cafe', 'festival']; // areas with a Christmas version, shown all of December
 const XMAS = (() => { const q = new URLSearchParams(location.search).get('xmas'); return q === null ? new Date().getMonth() === 11 : q === '1'; })();
@@ -447,6 +447,14 @@ function planDog(d) {
     const open = AREAS.filter(a => g.park >= a.lv);
     if (open.length && rnd() < .25) {
         const a = open[Math.floor(rnd() * open.length)];
+        if (a.key === 'agility' && AART.agility && !courseBy && rnd() < .75) {
+            courseBy = d.k;
+            d.act = 'course';
+            d.ph = 0;
+            goTo(d, COURSE[0].a[0], COURSE[0].a[1]);
+            d.mode = 'walk';
+            return;
+        }
         if (a.key === 'agility' && AART.agility) {
             const sp = AG_SPOTS[Math.floor(rnd() * AG_SPOTS.length)];
             goTo(d, sp[0] + (rnd() - .5) * 2, sp[1] - 1.4);
@@ -688,6 +696,96 @@ const pitOpen = () => PIT_READY && g.park >= (AREAS.find(a => a.key === 'festiva
 const inPit = () => [...dogs.values()].filter(d => d.act === 'pit').length;
 // agility: course pieces dogs run round (pp_agility)
 const AG_SPOTS = [[-36.4, 22.6], [-33.2, 24.6], [-29.4, 25.6], [-26.4, 24.6], [-27.0, 22.2], [-29.8, 19.8], [-35.2, 18.9], [-32.4, 19.0], [-37.2, 20.4], [-39.0, 22.2]];
+const COURSE = (() => {
+    const P = [[-38.9, 20.0], [-38.49, 20.21], [-35.91, 20.59], [-35.84, 21.78], [-36.97, 23.43], [-34.56, 24.6], [-31.84, 24.6], [-30.85, 25.6], [-27.95, 25.6],
+        [-25.92, 25.48], [-26.88, 23.72], [-26.44, 23.64], [-27.56, 20.76], [-29.8, 20.9], [-29.8, 18.7], [-30.49, 19.0], [-34.31, 19.0], [-35.0, 19.88], [-35.3, 18.4], [-37.4, 19.4]];
+    const K = ['run', 'seesaw', 'run', 'jump', 'run', 'aframe', 'run', 'weave', 'run', 'jump', 'run', 'tunnel', 'run', 'tire', 'run', 'walk', 'run', 'jump', 'run'];
+    const V = { run: 3.0, jump: 3.0, aframe: 1.7, weave: 1.6, tunnel: 2.4, tire: 2.8, walk: 1.7, seesaw: 1.5 };
+    return K.map((k, i) => ({ a: P[i], b: P[i + 1], k, v: V[k] }));
+})();
+let courseBy = null;
+// height of the paws above the lawn, sideways sway (weave) and hidden (tunnel) along a segment, t in 0..1
+function segFx(s, t) {
+    const tri = 1 - Math.abs(2 * t - 1);
+    switch (s.k) {
+        case 'jump': return { z: .78 * Math.sin(Math.PI * t), side: 0, hide: false };
+        case 'tire': return { z: .62 * Math.sin(Math.PI * t), side: 0, hide: false };
+        case 'aframe': return { z: 1.24 * tri, side: 0, hide: false };
+        case 'seesaw': return { z: .58 * Math.min(1, tri * 1.4), side: 0, hide: false };
+        case 'walk': return { z: .8 * Math.min(1, tri / .48), side: 0, hide: false };
+        case 'weave': return { z: 0, side: .3 * Math.sin(t * Math.PI * 8), side2: 0, hide: false };
+        case 'tunnel': return { z: 0, side: 0, hide: t > .1 && t < .9 };
+        default: return { z: 0, side: 0, hide: false };
+    }
+}
+const BALL_R = .15, BALL_COLS = ['#F58A8A', '#FFD873', '#7FB2EE', '#7DD496', '#F9AECB', '#B79AEA'], BALL_COLS_X = ['#E8423F', '#2FA84F', '#F7F4EE', '#F2B33D'];
+let balls = [];
+function initBalls() {
+    const r = new (class {
+        constructor() {
+            this.s = 7;
+        }
+        n() { this.s = (this.s * 16807) % 2147483647; return this.s / 2147483647; }
+    })();
+    balls = [];
+    for (let i = 0; i < 46; i++) {
+        const a = r.n() * 6.283, d = Math.sqrt(r.n()) * 1.5;
+        balls.push({ hx: PIT.x + Math.cos(a) * d, hy: PIT.y + Math.sin(a) * d * .98, x: PIT.x + Math.cos(a) * d, y: PIT.y + Math.sin(a) * d * .98, z: 0, vx: 0, vy: 0, vz: 0, c: (XMAS ? BALL_COLS_X : BALL_COLS)[i % (XMAS ? 4 : 6)] });
+    }
+}
+function ballStep(dt) {
+    if (!balls.length)
+        initBalls();
+    const pushers = [...dogs.values()].filter(d => d.act === 'pit' && inEll(PIT, d.x, d.y, 1.1));
+    for (const b of balls) {
+        for (const d of pushers) {
+            const dx = b.x - d.x, dy = b.y - d.y, l = Math.hypot(dx, dy);
+            if (l < .42 && l > .001) {
+                const f = (.42 - l) * 3;
+                b.vx += dx / l * f * dt * 8;
+                b.vy += dy / l * f * dt * 8;
+                if (b.z < .02 && Math.random() < dt * 3) {
+                    b.vz = 1.0 + Math.random() * 1.4;
+                    b.vx += (Math.random() - .5) * .8;
+                    b.vy += (Math.random() - .5) * .8;
+                }
+            }
+        }
+        b.vx += (b.hx - b.x) * .9 * dt;
+        b.vy += (b.hy - b.y) * .9 * dt; // balls slowly settle back and fill the gaps
+        b.vz -= 9.8 * dt;
+        b.z = Math.max(0, b.z + b.vz * dt);
+        if (b.z === 0) {
+            b.vz = b.vz < -1 ? -b.vz * .35 : 0;
+            b.vx *= Math.pow(.05, dt);
+            b.vy *= Math.pow(.05, dt);
+        }
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        const dx = b.x - PIT.x, dy = b.y - PIT.y, l = Math.hypot(dx, dy);
+        if (l > 1.55) {
+            b.x = PIT.x + dx / l * 1.55;
+            b.y = PIT.y + dy / l * 1.55;
+            const vn = (b.vx * dx + b.vy * dy) / l;
+            if (vn > 0) {
+                b.vx -= 1.6 * vn * dx / l;
+                b.vy -= 1.6 * vn * dy / l;
+            }
+        }
+    }
+}
+function drawBall(b) {
+    const [X, Y] = W2S(b.x, b.y, PIT_TOP - .1 + b.z);
+    const r = Math.max(1.5, BALL_R * 72 * cam.s);
+    const gr = ctx.createRadialGradient(X - r * .35, Y - r * .35, r * .1, X, Y, r);
+    gr.addColorStop(0, '#fff');
+    gr.addColorStop(.25, b.c);
+    gr.addColorStop(1, b.c);
+    ctx.fillStyle = gr;
+    ctx.beginPath();
+    ctx.arc(X, Y - r, r, 0, 6.283);
+    ctx.fill();
+}
 const seaOpen = () => g.park >= (AREAS.find(a => a.key === 'water')?.lv ?? 99) && BUILT.includes('water');
 const toLocal = (e, x, y) => { const c = Math.cos(-e.rot), s_ = Math.sin(-e.rot), dx = x - e.x, dy = y - e.y; return [dx * c - dy * s_, dx * s_ + dy * c]; };
 const toWorld = (e, lx, ly) => { const c = Math.cos(e.rot), s_ = Math.sin(e.rot); return [e.x + lx * c - ly * s_, e.y + lx * s_ + ly * c]; };
@@ -738,6 +836,66 @@ function endAct(d) { d.act = undefined; d.pass = undefined; d.ph = 0; d.mode = '
 // returns true while the activity drives the dog this frame
 function actDog(d, t, dt) {
     const walkPose = () => Math.floor(d.phase) % 2 ? 'walkB' : 'walkA';
+    if (d.act === 'course') {
+        if (d.ph === 0) {
+            if (step(d, 1.6, dt)) {
+                d.ph = 1;
+                d.seg = 0;
+                d.segT = 0;
+                d.pass = 'course';
+                d.wait = .6;
+            }
+            else
+                d.pose = walkPose();
+            return;
+        }
+        if (d.ph === 1) {
+            if (d.wait > 0) {
+                d.wait -= dt;
+                d.pose = 'stand';
+                d.flip = false;
+                return;
+            }
+            const sg = COURSE[d.seg ?? 0];
+            const L = Math.hypot(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]);
+            d.segT = Math.min(1, (d.segT ?? 0) + sg.v * dt / Math.max(L, .1));
+            const t2 = d.segT;
+            const f = segFx(sg, t2);
+            const nx = -(sg.b[1] - sg.a[1]) / L, ny = (sg.b[0] - sg.a[0]) / L;
+            d.x = sg.a[0] + (sg.b[0] - sg.a[0]) * t2 + nx * f.side;
+            d.y = sg.a[1] + (sg.b[1] - sg.a[1]) * t2 + ny * f.side;
+            d.tx = d.x;
+            d.ty = d.y;
+            d.wp = [];
+            if (Math.abs(sg.b[0] - sg.a[0]) > .05)
+                d.flip = sg.b[0] < sg.a[0];
+            d.cz = f.z;
+            d.hidden = f.hide;
+            d.mode = 'run';
+            d.phase += dt * 3;
+            d.pose = sg.k === 'jump' || sg.k === 'tire' ? 'run' : (sg.k === 'aframe' || sg.k === 'walk' || sg.k === 'seesaw' || sg.k === 'weave') ? walkPose() : 'run';
+            if (t2 >= 1) {
+                d.seg = (d.seg ?? 0) + 1;
+                d.segT = 0;
+                if (d.seg >= COURSE.length) {
+                    d.ph = 2;
+                    d.cz = 0;
+                    d.hidden = false;
+                    d.actUntil = t + 2200;
+                }
+            }
+            return;
+        }
+        if (d.ph === 2) {
+            d.pose = Math.floor(t / 300) % 2 ? 'sniff' : 'stand';
+            if (t > (d.actUntil ?? 0)) {
+                courseBy = null;
+                d.pass = undefined;
+                endAct(d);
+            }
+            return;
+        }
+    }
     if (d.act === 'boat') {
         if (d.ph === 0) {
             if (step(d, 1.5, dt)) {
@@ -874,6 +1032,23 @@ function actDog(d, t, dt) {
 function moveAll(dt, t) {
     if (boatBy && dogs.get(boatBy)?.act !== 'boat')
         boatBy = null; // the napper left or was called away
+    for (const d of dogs.values())
+        if (d.act === 'course' && (d.mode === 'leave' || d.ev || d.race)) {
+            d.act = undefined;
+            d.hidden = false;
+            d.cz = 0;
+            d.pass = undefined;
+        } // called home mid-run
+    if (courseBy && dogs.get(courseBy)?.act !== 'course') {
+        const c = dogs.get(courseBy);
+        if (c) {
+            c.hidden = false;
+            c.cz = 0;
+        }
+        courseBy = null;
+    }
+    if (pitOpen())
+        ballStep(dt);
     for (const d of dogs.values()) {
         d.phase += dt * (d.mode === 'run' ? 9 : 6);
         if (d.ev) {
@@ -884,8 +1059,8 @@ function moveAll(dt, t) {
             raceDog(d, t, dt);
             continue;
         }
-        if (unlockNudge(d, dt))
-            continue;
+        if (d.act !== 'course' && unlockNudge(d, dt))
+            continue; // the course run sets its own path, a little past the walkable edge at the start and finish
         if (d.mode === 'leave' && !d.wp?.length && Math.hypot(d.tx - GATE[0], d.ty - GATE[1] + 1) > .6) {
             goTo(d, GATE[0], GATE[1] - 1);
             if (Math.hypot(d.tx - d.x, d.ty - d.y) < .05)
@@ -1037,7 +1212,7 @@ function moveAll(dt, t) {
                     goTo(o, d.x, d.y);
             }
         }
-        const dAct = d?.act === 'swim' && d.ph === 1 ? 'swim' : d?.act === 'mud' && d.ph === 1 ? 'mud' : (d?.act === 'sea' || d?.act === 'boat') && (d.ph === 1 || d.ph === 3) ? 'sea' : d?.act === 'pit' && d.ph === 1 ? 'pit' : null;
+        const dAct = d?.act === 'swim' && d.ph === 1 ? 'swim' : d?.act === 'mud' && d.ph === 1 ? 'mud' : (d?.act === 'sea' || d?.act === 'boat') && (d.ph === 1 || d.ph === 3) ? 'sea' : d?.act === 'pit' && d.ph === 1 ? 'pit' : d?.act === 'course' && (d.ph ?? 0) >= 1 ? 'course' : null;
         if (dAct && (o.act === 'follow' || o.act === 'play')) {
             if (dAct === 'swim') {
                 if (rnd() < .5) {
@@ -1049,6 +1224,10 @@ function moveAll(dt, t) {
                     o.act = 'watch';
                     goTo(o, ...edgeNear(POOL, o.x, o.y, 1.7));
                 }
+            }
+            else if (dAct === 'course') {
+                o.act = 'watch';
+                goTo(o, -38.6 + (rnd() - .5) * 1.6, 17.9 + rnd() * .5);
             }
             else if (dAct === 'pit') {
                 o.act = 'watch';
@@ -2380,11 +2559,12 @@ function drawChar(key, pose, x, y, flip, lift = 0, fx = {}) {
     if (fx.cutZ !== undefined)
         fx.cut = (Y - W2S(x, y, fx.cutZ)[1]) / (m.ay * k);
     if (!fx.noShadow && !fx.cut) {
+        const SY = fx.shadowZ !== undefined ? W2S(x, y, fx.shadowZ)[1] : Y;
         ctx.save();
         ctx.globalAlpha = .22;
         ctx.fillStyle = '#23361f';
         ctx.beginPath();
-        ctx.ellipse(X, Y, w * .32, w * .1, 0, 0, 6.283);
+        ctx.ellipse(X, SY, w * .32, w * .1, 0, 0, 6.283);
         ctx.fill();
         ctx.restore();
     }
@@ -2787,10 +2967,13 @@ function draw(t) {
         const art = AART[a.key], im = IMG['AO_' + a.key];
         if (!art || !im?.width || g.park < a.lv)
             continue;
-        items.push({ y: -1e9, f: () => areaSign(a, false, a.c[1] - a.h[1] * .9) });
+        items.push({ y: -1e9, f: () => areaSign(a, false, a.c[1] - a.h[1] * 1.2) });
         for (const o of art.occ)
             items.push({ y: o.wy, f: () => { const [X, Y] = SC(KOFF[0] + o.x * KSC, KOFF[1] + o.y * KSC); ctx.drawImage(im, o.sx, 0, o.w, o.h, X, Y, o.w * KSC * cam.s, o.h * KSC * cam.s); } });
     }
+    if (pitOpen())
+        for (const b of balls)
+            items.push({ y: b.y, f: () => drawBall(b) });
     for (const d of dogs.values())
         if (!d.hidden)
             items.push({ y: d.y, f: () => {
@@ -2810,6 +2993,9 @@ function draw(t) {
                         pose = frameOf(d.k, two ? 'swimB' : 'swimA', d.pose);
                         const hM = META.chars[d.k].ay / 144;
                         fx = { ...fx, z: SEA_Z - hM * .42, cutZ: SEA_Z };
+                    }
+                    else if (d.act === 'course' && d.ph === 1 && d.cz) {
+                        fx = { ...fx, z: GROUND + d.cz, shadowZ: (COURSE[d.seg ?? 0]?.k === 'aframe' || COURSE[d.seg ?? 0]?.k === 'walk' || COURSE[d.seg ?? 0]?.k === 'seesaw') ? GROUND + d.cz : GROUND };
                     }
                     else if (d.act === 'pit' && inEll(PIT, d.x, d.y, 1.05)) {
                         pose = frameOf(d.k, Math.floor(t / 420) % 2 ? 'swimA' : 'swimB', d.pose);
@@ -3636,7 +3822,13 @@ window.__game = { frameURL, hitsNow: () => hits, w2s: (x, y) => W2S(x, y), evTic
             o.wp = [];
         }
         i++;
-    } return i; }, get boatBy() { return boatBy; }, pit: (n) => { let i = 0; for (const d of dogs.values()) {
+    } return i; }, get boatBy() { return boatBy; }, course: () => { const d = [...dogs.values()].find(q => !q.ev && !q.act); if (!d)
+        return null; courseBy = d.k; d.act = 'course'; d.ph = 0; d.x = -37.5; d.y = 21.6; d.wp = []; goTo(d, COURSE[0].a[0], COURSE[0].a[1]); d.mode = 'walk'; return d.k; }, get courseBy() { return courseBy; }, courseCheck: () => { const bad = []; COURSE.forEach((sg, i) => { for (let k = 0; k <= 10; k++) {
+        const t = k / 10;
+        const x = sg.a[0] + (sg.b[0] - sg.a[0]) * t, y = sg.a[1] + (sg.b[1] - sg.a[1]) * t;
+        if (!walkable(x, y))
+            bad.push(i + ':' + x.toFixed(1) + ',' + y.toFixed(1));
+    } }); return bad; }, ballStep, get balls() { return balls; }, pit: (n) => { let i = 0; for (const d of dogs.values()) {
         if (i >= n || d.ev)
             continue;
         d.x = 3 + i;

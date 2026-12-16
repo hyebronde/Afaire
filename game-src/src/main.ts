@@ -7,7 +7,7 @@ interface LayerMeta { x: number; y: number; w: number; h: number; wx: number; wy
 interface CharMeta { frames: string[]; fw: number; fh: number; ax: number; ay: number }
 type AreaArt = { patch: number[]; occ: { k: string; x: number; y: number; w: number; h: number; sx: number; wy: number }[]; foot: number[][]; seats?: number[][] };
 const AART: Record<string, AreaArt> = {};
-const AG_READY = false, PIT_READY = false;          // agility field + ball-pit play still being animated
+const AG_READY = true, PIT_READY = true;          // agility field + ball-pit play still being animated
 const BUILT = ['cafe', 'race', 'water', 'festival', ...(AG_READY ? ['agility'] : [])];                                 // areas whose contents have been modelled
 const XMAS_AREAS = ['cafe', 'festival'];                            // areas with a Christmas version, shown all of December
 const XMAS = (() => { const q = new URLSearchParams(location.search).get('xmas'); return q === null ? new Date().getMonth() === 11 : q === '1'; })();
@@ -208,7 +208,7 @@ const SEATS: Seat[] = [
 // ---------- agents
 let rs = 7; const rnd = () => (rs = rs * 16807 % 2147483647) / 2147483647;
 type DogPose = 'stand' | 'walkA' | 'walkB' | 'run' | 'sniff' | 'sleep';
-interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number]; toy?: boolean; wp?: [number, number][]; pass?: string; act?: 'swim' | 'mud' | 'bath' | 'sea' | 'boat' | 'pit'; ph?: number; actUntil?: number; dirty?: boolean; hidden?: boolean; shine?: number; race?: boolean; rb?: number; ev?: number; vip?: boolean }
+interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number]; toy?: boolean; wp?: [number, number][]; pass?: string; act?: 'swim' | 'mud' | 'bath' | 'sea' | 'boat' | 'pit' | 'course'; seg?: number; segT?: number; cz?: number; ph?: number; actUntil?: number; dirty?: boolean; hidden?: boolean; shine?: number; race?: boolean; rb?: number; ev?: number; vip?: boolean }
 interface Owner { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'stand' | 'sit' | 'leave'; act: 'follow' | 'sit' | 'play' | 'cafe' | 'leave' | 'wade' | 'cheer' | 'watch'; until: number; flip: boolean; phase: number; seat: Seat | null; wp?: [number, number][]; pass?: string; sipAt?: number; race?: boolean; ev?: number }
 const dogs = new Map<DogKey, Dog>(); const owners = new Map<DogKey, Owner>();
 const GATE: [number, number] = [0, -16.9];
@@ -229,6 +229,7 @@ function planDog(d: Dog) {
   if (prof.style === 'edge') { for (let i = 0; i < 20; i++) { const a = rnd() * 6.283, rr = 6.4 + rnd() * 2.4; const x = Math.cos(a) * rr, y = .56 + Math.sin(a) * rr; if (free(x, y)) { goTo(d, x, y); break; } } d.mode = 'walk'; return; }
   const open = AREAS.filter(a => g.park >= a.lv);
   if (open.length && rnd() < .25) { const a = open[Math.floor(rnd() * open.length)];
+    if (a.key === 'agility' && AART.agility && !courseBy && rnd() < .75) { courseBy = d.k; d.act = 'course'; d.ph = 0; goTo(d, COURSE[0].a[0], COURSE[0].a[1]); d.mode = 'walk'; return; }
     if (a.key === 'agility' && AART.agility) { const sp = AG_SPOTS[Math.floor(rnd() * AG_SPOTS.length)]; goTo(d, sp[0] + (rnd() - .5) * 2, sp[1] - 1.4); d.mode = 'run'; d.around = sp; d.loops = 2 + Math.floor(rnd() * 3); return; }
     if (a.key === 'festival' && pitOpen() && !d.dirty && rnd() < .5 && inPit() < PIT_MAX) { d.act = 'pit'; d.ph = 0; goTo(d, ...edgeNear(PIT, d.x, d.y, 1.45)); d.mode = 'walk'; return; }
     if (a.key === 'water' && AART.water && !d.dirty && rnd() < .6) { if (!boatBy && rnd() < .3) { boatBy = d.k; d.act = 'boat'; } else d.act = 'sea'; d.ph = 0; goTo(d, ...edgeNear(SEA, d.x, d.y, 1.25)); d.mode = 'walk'; return; } for (let i = 0; i < 20; i++) { const t = rnd() * 6.283, r = Math.sqrt(rnd()) * .8; const x = a.c[0] + Math.cos(t) * a.h[0] * r, y = a.c[1] + Math.sin(t) * a.h[1] * r; if (free(x, y)) { goTo(d, x, y); break; } } }
@@ -314,6 +315,52 @@ const pitOpen = () => PIT_READY && g.park >= (AREAS.find(a => a.key === 'festiva
 const inPit = () => [...dogs.values()].filter(d => d.act === 'pit').length;
 // agility: course pieces dogs run round (pp_agility)
 const AG_SPOTS: [number, number][] = [[-36.4, 22.6], [-33.2, 24.6], [-29.4, 25.6], [-26.4, 24.6], [-27.0, 22.2], [-29.8, 19.8], [-35.2, 18.9], [-32.4, 19.0], [-37.2, 20.4], [-39.0, 22.2]];
+// the agility course run: segments measured from pp_agility (positions, turns and heights of each piece)
+type Seg = { a: [number, number]; b: [number, number]; k: 'run' | 'jump' | 'aframe' | 'weave' | 'tunnel' | 'tire' | 'walk' | 'seesaw'; v: number };
+const COURSE: Seg[] = (() => {
+  const P: [number, number][] = [[-38.9, 20.0], [-38.49, 20.21], [-35.91, 20.59], [-35.84, 21.78], [-36.97, 23.43], [-34.56, 24.6], [-31.84, 24.6], [-30.85, 25.6], [-27.95, 25.6],
+    [-25.92, 25.48], [-26.88, 23.72], [-26.44, 23.64], [-27.56, 20.76], [-29.8, 20.9], [-29.8, 18.7], [-30.49, 19.0], [-34.31, 19.0], [-35.0, 19.88], [-35.3, 18.4], [-37.4, 19.4]];
+  const K: Seg['k'][] = ['run', 'seesaw', 'run', 'jump', 'run', 'aframe', 'run', 'weave', 'run', 'jump', 'run', 'tunnel', 'run', 'tire', 'run', 'walk', 'run', 'jump', 'run'];
+  const V: Record<Seg['k'], number> = { run: 3.0, jump: 3.0, aframe: 1.7, weave: 1.6, tunnel: 2.4, tire: 2.8, walk: 1.7, seesaw: 1.5 };
+  return K.map((k, i) => ({ a: P[i], b: P[i + 1], k, v: V[k] }));
+})();
+let courseBy: DogKey | null = null;
+// height of the paws above the lawn, sideways sway (weave) and hidden (tunnel) along a segment, t in 0..1
+function segFx(s: Seg, t: number): { z: number; side: number; hide: boolean } {
+  const tri = 1 - Math.abs(2 * t - 1);
+  switch (s.k) {
+    case 'jump': return { z: .78 * Math.sin(Math.PI * t), side: 0, hide: false };
+    case 'tire': return { z: .62 * Math.sin(Math.PI * t), side: 0, hide: false };
+    case 'aframe': return { z: 1.24 * tri, side: 0, hide: false };
+    case 'seesaw': return { z: .58 * Math.min(1, tri * 1.4), side: 0, hide: false };
+    case 'walk': return { z: .8 * Math.min(1, tri / .48), side: 0, hide: false };
+    case 'weave': return { z: 0, side: .3 * Math.sin(t * Math.PI * 8), side2: 0, hide: false } as any;
+    case 'tunnel': return { z: 0, side: 0, hide: t > .1 && t < .9 };
+    default: return { z: 0, side: 0, hide: false };
+  }
+}
+// ball pit balls that get pushed about and bounce when a dog wades through
+type Ball = { x: number; y: number; z: number; vx: number; vy: number; vz: number; c: string; hx: number; hy: number };
+const BALL_R = .15, BALL_COLS = ['#F58A8A', '#FFD873', '#7FB2EE', '#7DD496', '#F9AECB', '#B79AEA'], BALL_COLS_X = ['#E8423F', '#2FA84F', '#F7F4EE', '#F2B33D'];
+let balls: Ball[] = [];
+function initBalls() { const r = new (class { s = 7; n() { this.s = (this.s * 16807) % 2147483647; return this.s / 2147483647; } })(); balls = [];
+  for (let i = 0; i < 46; i++) { const a = r.n() * 6.283, d = Math.sqrt(r.n()) * 1.5; balls.push({ hx: PIT.x + Math.cos(a) * d, hy: PIT.y + Math.sin(a) * d * .98, x: PIT.x + Math.cos(a) * d, y: PIT.y + Math.sin(a) * d * .98, z: 0, vx: 0, vy: 0, vz: 0, c: (XMAS ? BALL_COLS_X : BALL_COLS)[i % (XMAS ? 4 : 6)] }); } }
+function ballStep(dt: number) {
+  if (!balls.length) initBalls();
+  const pushers = [...dogs.values()].filter(d => d.act === 'pit' && inEll(PIT, d.x, d.y, 1.1));
+  for (const b of balls) {
+    for (const d of pushers) { const dx = b.x - d.x, dy = b.y - d.y, l = Math.hypot(dx, dy); if (l < .42 && l > .001) { const f = (.42 - l) * 3; b.vx += dx / l * f * dt * 8; b.vy += dy / l * f * dt * 8; if (b.z < .02 && Math.random() < dt * 3) { b.vz = 1.0 + Math.random() * 1.4; b.vx += (Math.random() - .5) * .8; b.vy += (Math.random() - .5) * .8; } } }
+    b.vx += (b.hx - b.x) * .9 * dt; b.vy += (b.hy - b.y) * .9 * dt;      // balls slowly settle back and fill the gaps
+    b.vz -= 9.8 * dt; b.z = Math.max(0, b.z + b.vz * dt); if (b.z === 0) { b.vz = b.vz < -1 ? -b.vz * .35 : 0; b.vx *= Math.pow(.05, dt); b.vy *= Math.pow(.05, dt); }
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    const dx = b.x - PIT.x, dy = b.y - PIT.y, l = Math.hypot(dx, dy); if (l > 1.55) { b.x = PIT.x + dx / l * 1.55; b.y = PIT.y + dy / l * 1.55; const vn = (b.vx * dx + b.vy * dy) / l; if (vn > 0) { b.vx -= 1.6 * vn * dx / l; b.vy -= 1.6 * vn * dy / l; } }
+  }
+}
+function drawBall(b: Ball) {
+  const [X, Y] = W2S(b.x, b.y, PIT_TOP - .1 + b.z); const r = Math.max(1.5, BALL_R * 72 * cam.s);
+  const gr = ctx.createRadialGradient(X - r * .35, Y - r * .35, r * .1, X, Y, r); gr.addColorStop(0, '#fff'); gr.addColorStop(.25, b.c); gr.addColorStop(1, b.c);
+  ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(X, Y - r, r, 0, 6.283); ctx.fill();
+}
 const seaOpen = () => g.park >= (AREAS.find(a => a.key === 'water')?.lv ?? 99) && BUILT.includes('water');
 type Ell = typeof POOL;
 const toLocal = (e: Ell, x: number, y: number) => { const c = Math.cos(-e.rot), s_ = Math.sin(-e.rot), dx = x - e.x, dy = y - e.y; return [dx * c - dy * s_, dx * s_ + dy * c]; };
@@ -342,6 +389,22 @@ function endAct(d: Dog) { d.act = undefined; d.pass = undefined; d.ph = 0; d.mod
 // returns true while the activity drives the dog this frame
 function actDog(d: Dog, t: number, dt: number) {
   const walkPose = (): DogPose => Math.floor(d.phase) % 2 ? 'walkB' : 'walkA';
+  if (d.act === 'course') {
+    if (d.ph === 0) { if (step(d, 1.6, dt)) { d.ph = 1; d.seg = 0; d.segT = 0; d.pass = 'course'; d.wait = .6; } else d.pose = walkPose(); return; }
+    if (d.ph === 1) {
+      if (d.wait > 0) { d.wait -= dt; d.pose = 'stand'; d.flip = false; return; }
+      const sg = COURSE[d.seg ?? 0]; const L = Math.hypot(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]);
+      d.segT = Math.min(1, (d.segT ?? 0) + sg.v * dt / Math.max(L, .1)); const t2 = d.segT; const f = segFx(sg, t2);
+      const nx = -(sg.b[1] - sg.a[1]) / L, ny = (sg.b[0] - sg.a[0]) / L;
+      d.x = sg.a[0] + (sg.b[0] - sg.a[0]) * t2 + nx * f.side; d.y = sg.a[1] + (sg.b[1] - sg.a[1]) * t2 + ny * f.side; d.tx = d.x; d.ty = d.y; d.wp = [];
+      if (Math.abs(sg.b[0] - sg.a[0]) > .05) d.flip = sg.b[0] < sg.a[0];
+      d.cz = f.z; d.hidden = f.hide; d.mode = 'run'; d.phase += dt * 3;
+      d.pose = sg.k === 'jump' || sg.k === 'tire' ? 'run' : (sg.k === 'aframe' || sg.k === 'walk' || sg.k === 'seesaw' || sg.k === 'weave') ? walkPose() : 'run';
+      if (t2 >= 1) { d.seg = (d.seg ?? 0) + 1; d.segT = 0; if (d.seg >= COURSE.length) { d.ph = 2; d.cz = 0; d.hidden = false; d.actUntil = t + 2200; } }
+      return;
+    }
+    if (d.ph === 2) { d.pose = Math.floor(t / 300) % 2 ? 'sniff' : 'stand'; if (t > (d.actUntil ?? 0)) { courseBy = null; d.pass = undefined; endAct(d); } return; }
+  }
   if (d.act === 'boat') {
     if (d.ph === 0) { if (step(d, 1.5, dt)) { d.ph = 1; d.pass = 'sea'; goTo(d, BOAT.x - .2, BOAT.y); } else d.pose = walkPose(); return; }
     if (d.ph === 1) { if (step(d, .7, dt)) { d.ph = 3; d.x = BOAT.x; d.y = BOAT.y; d.actUntil = t + 12000 + rnd() * 8000; } else d.pose = walkPose(); return; }
@@ -367,11 +430,14 @@ function actDog(d: Dog, t: number, dt: number) {
 }
 function moveAll(dt: number, t: number) {
   if (boatBy && dogs.get(boatBy)?.act !== 'boat') boatBy = null;     // the napper left or was called away
+  for (const d of dogs.values()) if (d.act === 'course' && (d.mode === 'leave' || d.ev || d.race)) { d.act = undefined; d.hidden = false; d.cz = 0; d.pass = undefined; }   // called home mid-run
+  if (courseBy && dogs.get(courseBy)?.act !== 'course') { const c = dogs.get(courseBy); if (c) { c.hidden = false; c.cz = 0; } courseBy = null; }
+  if (pitOpen()) ballStep(dt);
   for (const d of dogs.values()) {
     d.phase += dt * (d.mode === 'run' ? 9 : 6);
     if (d.ev) { evDog(d, t, dt); continue; }
     if (d.race) { raceDog(d, t, dt); continue; }
-    if (unlockNudge(d, dt)) continue;
+    if (d.act !== 'course' && unlockNudge(d, dt)) continue;   // the course run sets its own path, a little past the walkable edge at the start and finish
     if (d.mode === 'leave' && !d.wp?.length && Math.hypot(d.tx - GATE[0], d.ty - GATE[1] + 1) > .6) { goTo(d, GATE[0], GATE[1] - 1); if (Math.hypot(d.tx - d.x, d.ty - d.y) < .05) straightTo(d, GATE[0], GATE[1] - 1, 2.2, dt); }
     if (stuckCheck(d, t)) { if (d.mode === 'leave') goTo(d, GATE[0], GATE[1] - 1); else if (d.act) { const fx = d.act; d.act = undefined; d.pass = undefined; d.ph = 0; if (fx === 'bath') d.hidden = false; planDog(d); } else planDog(d); }
     if (d.act && d.mode !== 'leave') { actDog(d, t, dt); continue; }
@@ -403,9 +469,10 @@ function moveAll(dt: number, t: number) {
     if (unlockNudge(o, dt)) continue;
 
     if (stuckCheck(o, t) && o.act !== 'sit') { { o.act = 'follow'; o.pass = undefined; o.until = t + 4000; if (d) goTo(o, d.x, d.y); } }
-    const dAct = d?.act === 'swim' && d.ph === 1 ? 'swim' : d?.act === 'mud' && d.ph === 1 ? 'mud' : (d?.act === 'sea' || d?.act === 'boat') && (d.ph === 1 || d.ph === 3) ? 'sea' : d?.act === 'pit' && d.ph === 1 ? 'pit' : null;
+    const dAct = d?.act === 'swim' && d.ph === 1 ? 'swim' : d?.act === 'mud' && d.ph === 1 ? 'mud' : (d?.act === 'sea' || d?.act === 'boat') && (d.ph === 1 || d.ph === 3) ? 'sea' : d?.act === 'pit' && d.ph === 1 ? 'pit' : d?.act === 'course' && (d.ph ?? 0) >= 1 ? 'course' : null;
     if (dAct && (o.act === 'follow' || o.act === 'play')) {
       if (dAct === 'swim') { if (rnd() < .5) { o.act = 'wade'; o.pass = 'pool'; goTo(o, ...edgeNear(POOL, o.x, o.y, 1.1)); } else { o.act = 'watch'; goTo(o, ...edgeNear(POOL, o.x, o.y, 1.7)); } }
+      else if (dAct === 'course') { o.act = 'watch'; goTo(o, -38.6 + (rnd() - .5) * 1.6, 17.9 + rnd() * .5); }
       else if (dAct === 'pit') { o.act = 'watch'; goTo(o, ...edgeNear(PIT, d!.x, d!.y + 1, 1.55 + rnd() * .3)); }
       else if (dAct === 'sea') { o.act = 'watch'; goTo(o, ...edgeNear(SEA, d!.x + (rnd() - .5) * 6, d!.y + 1, 1.3 + rnd() * .25)); }   // spread out along the shore near their dog
       else { o.act = 'cheer'; goTo(o, ...edgeNear(MUD, o.x, o.y, 1.7)); }
@@ -866,7 +933,7 @@ function muddyFrame(key: string, i: number) {
   for (let n = 0; n < 44; n++) { x.globalAlpha = .55 + R() * .35; x.beginPath(); x.ellipse(R() * m.fw, top + R() * (m.ay - top), 4 + R() * 9, 3 + R() * 7, R() * 3, 0, 6.283); x.fill(); }
   return (MUDDY[id] = c);
 }
-interface CharFx { cut?: number; mud?: boolean; noShadow?: boolean; z?: number; cutZ?: number }
+interface CharFx { cut?: number; mud?: boolean; noShadow?: boolean; z?: number; cutZ?: number; shadowZ?: number }
 // first frame name the sheet has, so characters without the new poses fall back to the old ones
 function frameOf(key: string, ...names: string[]) { const f = META.chars[key]?.frames ?? []; return names.find(n => f.includes(n)) ?? names[names.length - 1]; }
 function drawChar(key: string, pose: string, x: number, y: number, flip: boolean, lift = 0, fx: CharFx = {}) {
@@ -874,7 +941,7 @@ function drawChar(key: string, pose: string, x: number, y: number, flip: boolean
   const i = Math.max(0, m.frames.indexOf(pose)); const k = cam.s * .5;    // sprites are 144 px/m, the base 72 px/m
   const [X, Y] = W2S(x, y, fx.z ?? GROUND); const w = m.fw * k, h = m.fh * k; if (X + w < 0 || X - w > VW || Y + h < 0 || Y - h > VH) return null;
   if (fx.cutZ !== undefined) fx.cut = (Y - W2S(x, y, fx.cutZ)[1]) / (m.ay * k);
-  if (!fx.noShadow && !fx.cut) { ctx.save(); ctx.globalAlpha = .22; ctx.fillStyle = '#23361f'; ctx.beginPath(); ctx.ellipse(X, Y, w * .32, w * .1, 0, 0, 6.283); ctx.fill(); ctx.restore(); }
+  if (!fx.noShadow && !fx.cut) { const SY = fx.shadowZ !== undefined ? W2S(x, y, fx.shadowZ)[1] : Y; ctx.save(); ctx.globalAlpha = .22; ctx.fillStyle = '#23361f'; ctx.beginPath(); ctx.ellipse(X, SY, w * .32, w * .1, 0, 0, 6.283); ctx.fill(); ctx.restore(); }
   ctx.save(); ctx.translate(X, Y - lift);
   if (fx.cut) { const cy = -m.ay * k * fx.cut; ctx.beginPath(); ctx.rect(-w * 2, -h * 3, w * 4, h * 3 + cy); ctx.clip(); }
   if (flip) ctx.scale(-1, 1);
@@ -1042,8 +1109,9 @@ function draw(t: number) {
   charRects = [];
   for (const p of P) if (!p.flat) { const m = META.layers[p.layer]; const can = isCanopy(p.layer); items.push({ y: can ? m.wy - .6 : m.wy, f: () => { drawLayer(p.layer, 'L_', can && hidesSomeone(p.layer) ? .45 : 1); const [X, Y] = SC(m.x, m.y); hits.push({ kind: p.key === 'cafe' ? 'zone' : 'item', id: p.key === 'cafe' ? 'cafe' : p.key, x: X, y: Y, w: m.w * cam.s, h: m.h * cam.s }); } }); }
   for (const a of AREAS) { const art = AART[a.key], im = IMG['AO_' + a.key]; if (!art || !im?.width || g.park < a.lv) continue;
-    items.push({ y: -1e9, f: () => areaSign(a, false, a.c[1] - a.h[1] * .9) });
+    items.push({ y: -1e9, f: () => areaSign(a, false, a.c[1] - a.h[1] * 1.2) });
     for (const o of art.occ) items.push({ y: o.wy, f: () => { const [X, Y] = SC(KOFF[0] + o.x * KSC, KOFF[1] + o.y * KSC); ctx.drawImage(im, o.sx, 0, o.w, o.h, X, Y, o.w * KSC * cam.s, o.h * KSC * cam.s); } }); }
+  if (pitOpen()) for (const b of balls) items.push({ y: b.y, f: () => drawBall(b) });
   for (const d of dogs.values()) if (!d.hidden) items.push({ y: d.y, f: () => { const fighting = d.ev !== undefined && evs.find(e => e.id === d.ev)?.type === 'fight' && evs.find(e => e.id === d.ev)?.ph === 1;
     const lift = d.pose === 'run' ? Math.abs(Math.sin(d.phase)) * 6 * cam.s : fighting ? Math.abs(Math.sin(t / 55)) * 5 * cam.s : 0;
     const sea = seaOpen() && !(d.act === 'boat' && d.ph === 3) && inEll(SEA, d.x, d.y, (d.act === 'sea' || d.act === 'boat') ? 1.08 : 1);   // anyone in the water swims, even on the way out
@@ -1052,6 +1120,7 @@ function draw(t: number) {
     let pose: string = d.pose, fx: CharFx = { mud: !!d.dirty };
     if (swim) { pose = frameOf(d.k, two ? 'swimB' : 'swimA', d.pose); const hM = META.chars[d.k].ay / 144; fx = { ...fx, z: WATER_Z - hM * .42, cutZ: WATER_Z }; }
     else if (sea) { pose = frameOf(d.k, two ? 'swimB' : 'swimA', d.pose); const hM = META.chars[d.k].ay / 144; fx = { ...fx, z: SEA_Z - hM * .42, cutZ: SEA_Z }; }
+    else if (d.act === 'course' && d.ph === 1 && d.cz) { fx = { ...fx, z: GROUND + d.cz, shadowZ: (COURSE[d.seg ?? 0]?.k === 'aframe' || COURSE[d.seg ?? 0]?.k === 'walk' || COURSE[d.seg ?? 0]?.k === 'seesaw') ? GROUND + d.cz : GROUND }; }
     else if (d.act === 'pit' && inEll(PIT, d.x, d.y, 1.05)) { pose = frameOf(d.k, Math.floor(t / 420) % 2 ? 'swimA' : 'swimB', d.pose); const hM = META.chars[d.k].ay / 144; fx = { ...fx, z: PIT_TOP - hM * .38, cutZ: PIT_TOP }; }
     else if (d.act === 'boat' && d.ph === 3) { pose = 'sleep'; fx = { ...fx, z: BOAT.z }; }
     else if (inMud) { pose = frameOf(d.k, Math.floor(t / 520) % 2 ? 'rollB' : 'rollA', d.pose); fx = { ...fx, z: MUD_Z }; }
@@ -1352,7 +1421,7 @@ function simCheck(sec: number) {
   }
   return { lockedSamples: locked, maxInObjectSec: +(maxIn / 1000).toFixed(1), whereIn, maxStuckSec: +(maxStill / 1000).toFixed(1), worst, agents: dogs.size + owners.size };
 }
-(window as any).__game = { frameURL, hitsNow: () => hits, w2s: (x: number, y: number) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v: number) { nextEv = v; }, dragTest: (k: string, x: number, y: number) => { const ev = evs.find(e => e.a === k); if (!ev) return; dragEv = ev.id; const d = dogs.get(ev.a as DogKey)!; d.x = x; d.y = y; dragEnd(); }, raceTick, SEATS, get race() { return race; }, set nextRace(v: number) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get LBL() { return LBL; }, beach: (n: number) => { let i = 0; for (const d of dogs.values()) { if (i >= n || d.ev) continue; d.x = -30 + (i % 3); d.y = -5 - (i % 2); d.wp = []; d.act = i === 0 && !boatBy ? 'boat' : 'sea'; if (d.act === 'boat') boatBy = d.k; d.ph = 0; goTo(d, ...edgeNear(SEA, d.x, d.y, 1.25)); d.mode = 'walk'; const o = owners.get(d.k); if (o) { o.x = d.x + .6; o.y = d.y; o.wp = []; } i++; } return i; }, get boatBy() { return boatBy; }, pit: (n: number) => { let i = 0; for (const d of dogs.values()) { if (i >= n || d.ev) continue; d.x = 3 + i; d.y = 32.5; d.wp = []; d.act = 'pit'; d.ph = 0; goTo(d, ...edgeNear(PIT, d.x, d.y, 1.45)); d.mode = 'walk'; const o = owners.get(d.k); if (o) { o.x = d.x + .6; o.y = d.y - .5; o.wp = []; } i++; } return i; }, agil: (n: number) => { let i = 0; for (const d of dogs.values()) { if (i >= n || d.ev) continue; const sp = AG_SPOTS[i % AG_SPOTS.length]; d.x = sp[0]; d.y = sp[1] - 1.5; d.wp = []; d.around = sp; d.loops = 5; d.mode = 'run'; goTo(d, sp[0] + 1, sp[1] - 1.5); const o = owners.get(d.k); if (o) { o.x = d.x + .8; o.y = d.y - .6; o.wp = []; } i++; } return i; }, get audio() { return Object.keys(bufs); } };
+(window as any).__game = { frameURL, hitsNow: () => hits, w2s: (x: number, y: number) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v: number) { nextEv = v; }, dragTest: (k: string, x: number, y: number) => { const ev = evs.find(e => e.a === k); if (!ev) return; dragEv = ev.id; const d = dogs.get(ev.a as DogKey)!; d.x = x; d.y = y; dragEnd(); }, raceTick, SEATS, get race() { return race; }, set nextRace(v: number) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get LBL() { return LBL; }, beach: (n: number) => { let i = 0; for (const d of dogs.values()) { if (i >= n || d.ev) continue; d.x = -30 + (i % 3); d.y = -5 - (i % 2); d.wp = []; d.act = i === 0 && !boatBy ? 'boat' : 'sea'; if (d.act === 'boat') boatBy = d.k; d.ph = 0; goTo(d, ...edgeNear(SEA, d.x, d.y, 1.25)); d.mode = 'walk'; const o = owners.get(d.k); if (o) { o.x = d.x + .6; o.y = d.y; o.wp = []; } i++; } return i; }, get boatBy() { return boatBy; }, course: () => { const d = [...dogs.values()].find(q => !q.ev && !q.act); if (!d) return null; courseBy = d.k; d.act = 'course'; d.ph = 0; d.x = -37.5; d.y = 21.6; d.wp = []; goTo(d, COURSE[0].a[0], COURSE[0].a[1]); d.mode = 'walk'; return d.k; }, get courseBy() { return courseBy; }, courseCheck: () => { const bad: string[] = []; COURSE.forEach((sg, i) => { for (let k = 0; k <= 10; k++) { const t = k / 10; const x = sg.a[0] + (sg.b[0] - sg.a[0]) * t, y = sg.a[1] + (sg.b[1] - sg.a[1]) * t; if (!walkable(x, y)) bad.push(i + ':' + x.toFixed(1) + ',' + y.toFixed(1)); } }); return bad; }, ballStep, get balls() { return balls; }, pit: (n: number) => { let i = 0; for (const d of dogs.values()) { if (i >= n || d.ev) continue; d.x = 3 + i; d.y = 32.5; d.wp = []; d.act = 'pit'; d.ph = 0; goTo(d, ...edgeNear(PIT, d.x, d.y, 1.45)); d.mode = 'walk'; const o = owners.get(d.k); if (o) { o.x = d.x + .6; o.y = d.y - .5; o.wp = []; } i++; } return i; }, agil: (n: number) => { let i = 0; for (const d of dogs.values()) { if (i >= n || d.ev) continue; const sp = AG_SPOTS[i % AG_SPOTS.length]; d.x = sp[0]; d.y = sp[1] - 1.5; d.wp = []; d.around = sp; d.loops = 5; d.mode = 'run'; goTo(d, sp[0] + 1, sp[1] - 1.5); const o = owners.get(d.k); if (o) { o.x = d.x + .8; o.y = d.y - .6; o.wp = []; } i++; } return i; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
 
 // ---------- sound: only a soft coin, nature ambience, and an occasional quiet bark (all from files)
