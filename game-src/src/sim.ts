@@ -9,6 +9,7 @@ export interface Game {
   todoDone: string[]; collected: number; visits: Record<string, number>;
   story: { idx: number; ep: number; readyAt: number };  // idx = STORIES index in progress (== length when all done)
   satBonus: number; daily: Daily;
+  wins?: Record<string, number>;                        // race wins per dog
 }
 
 const dayKey = (now: number) => { const d = new Date(now); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };

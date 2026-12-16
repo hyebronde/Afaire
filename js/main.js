@@ -2,7 +2,7 @@
 import { AREAS, CAFE_BUILD, DAILY, DOG_ORDER, DOGS, INNER_R, ITEMS, OFFLINE_CAP_MIN, OUTER_R, PARK_CENTER, PARK_MAX, PARK_UNLOCK, SAVE_KEY, SECTORS, TODOS, ZONES } from './data.js';
 import * as S from './sim.js';
 const AART = {};
-const BUILT = ['cafe']; // areas whose contents have been modelled
+const BUILT = ['cafe', 'race']; // areas whose contents have been modelled
 const XMAS_AREAS = ['cafe']; // areas with a Christmas version, shown all of December
 const XMAS = (() => { const q = new URLSearchParams(location.search).get('xmas'); return q === null ? new Date().getMonth() === 11 : q === '1'; })();
 const artFile = (k) => `g3/A_${k}${XMAS && XMAS_AREAS.includes(k) ? '_xmas' : ''}`;
@@ -38,7 +38,8 @@ async function loadAll() {
     // built-out areas: a lawn patch drawn over the kingdom map once open, plus cut-outs of tall things for depth sorting
     for (const a of AREAS.filter(q => BUILT.includes(q.key)))
         jobs.push(fetch(`${artFile(a.key)}.json`).then(r => r.ok ? r.json() : null).then(j => { if (!j)
-            return; AART[a.key] = j; return Promise.all([load('A_' + a.key, `${artFile(a.key)}.webp`), load('AO_' + a.key, `${artFile(a.key)}_occ.webp`)]).then(() => { }); }).catch(() => { }));
+            return; AART[a.key] = j; for (const st of j.seats ?? [])
+            SEATS.push({ x: st[0], y: st[1], z: st[2], flip: st[0] > RC.x, taken: null, layer: 'area_' + a.key, need: () => g.park >= a.lv }); return Promise.all([load('A_' + a.key, `${artFile(a.key)}.webp`), load('AO_' + a.key, `${artFile(a.key)}_occ.webp`)]).then(() => { }); }).catch(() => { }));
     await Promise.all(jobs);
 }
 // ---------- state
@@ -168,7 +169,7 @@ function buildNav() {
 // a cell can be entered when it is open, or blocked only by the thing this walker is allowed into (pool, mud, its bench)
 const passable = (c, pass, esc) => c >= 0 && (navCell[c] === 0 || (navCell[c] > 0 && (navLayers[navCell[c]] === pass || navCell[c] === esc)));
 function lineOk(ax, ay, bx, by, pass, esc) {
-    const n = Math.ceil(Math.hypot(bx - ax, by - ay) / (NAV.cs * .5));
+    const n = Math.ceil(Math.hypot(bx - ax, by - ay) / (NAV.cs * .15)); // fine enough that stepTo never meets a cell this skipped
     for (let k = 1; k <= n; k++) {
         const t = k / n;
         if (!passable(cellOf(ax + (bx - ax) * t, ay + (by - ay) * t), pass, esc))
@@ -324,6 +325,10 @@ function goTo(p, x, y) {
     } // stop at the nearest open spot
     else if (Math.hypot(last[0] - x, last[1] - y) < .3)
         path.pop();
+    // the path starts from the centre of our cell; if the straight bit from where we really stand to the first corner clips a blocked cell, go via that centre
+    const c0 = cellOf(p.x, p.y), f = path[0] ?? [p.tx, p.ty];
+    if (c0 >= 0 && !lineOk(p.x, p.y, f[0], f[1], p.pass, navCell[c0] > 0 ? navCell[c0] : undefined))
+        path.unshift(cellXY(c0));
     p.wp = path;
 }
 function placed() {
@@ -467,7 +472,7 @@ function arrive(k, count = true, inside = false) {
 function leave(k) {
     const d = dogs.get(k), o = owners.get(k);
     if (d) {
-        if (d.act === 'bath' || d.hidden)
+        if (d.act === 'bath' || d.hidden || d.race)
             return;
         d.act = undefined;
         d.pass = undefined;
@@ -584,6 +589,23 @@ function stepTo(p, speed, dt) {
 // last resort for someone going home with no path: walk straight at the gate (rare; better than standing forever)
 function straightTo(p, x, y, speed, dt) { const dx = x - p.x, dy = y - p.y, l = Math.hypot(dx, dy); if (l < .05)
     return; const s_ = Math.min(l, speed * dt); p.x += dx / l * s_; p.y += dy / l * s_; p.tx = p.x; p.ty = p.y; p.flip = dx < 0; }
+// like straightTo but never into a locked (forest) cell: slides along x or y when the straight step is refused
+function slideTo(p, x, y, speed, dt) {
+    const dx = x - p.x, dy = y - p.y, l = Math.hypot(dx, dy);
+    if (l < .05)
+        return;
+    const s_ = Math.min(l, speed * dt);
+    const ok = (ax, ay) => { const c = cellOf(ax, ay); return c >= 0 && navCell[c] !== -1; };
+    for (const [mx, my] of [[dx / l * s_, dy / l * s_], [Math.sign(dx) * s_, 0], [0, Math.sign(dy) * s_]])
+        if (ok(p.x + mx, p.y + my)) {
+            p.x += mx;
+            p.y += my;
+            break;
+        }
+    p.tx = p.x;
+    p.ty = p.y;
+    p.flip = dx < 0;
+}
 // walkers that make no progress for 2.5 s pick a new goal instead of pushing against something forever
 function unlockNudge(p, dt) {
     const c = cellOf(p.x, p.y);
@@ -749,6 +771,10 @@ function actDog(d, t, dt) {
 function moveAll(dt, t) {
     for (const d of dogs.values()) {
         d.phase += dt * (d.mode === 'run' ? 9 : 6);
+        if (d.race) {
+            raceDog(d, t, dt);
+            continue;
+        }
         if (unlockNudge(d, dt))
             continue;
         if (d.mode === 'leave' && !d.wp?.length && Math.hypot(d.tx - GATE[0], d.ty - GATE[1] + 1) > .6) {
@@ -853,6 +879,14 @@ function moveAll(dt, t) {
                     continue;
                 }
             }
+        }
+        if (o.race) {
+            const done = step(o, 2.6, dt);
+            o.mode = done ? 'stand' : 'run';
+            o.act = 'cheer';
+            if (done)
+                o.flip = RC.x < o.x;
+            continue;
         }
         if (o.act === 'leave') {
             o.mode = 'walk';
@@ -981,6 +1015,202 @@ function moveAll(dt, t) {
 // ---------- draw
 let lastT = performance.now(), lastAccrue = 0;
 let hits = [];
+// ---------- races on the race track: up to 4 dogs line up, 3-2-1, one lap; the winner earns a bonus and a trophy
+const RC = { x: 38, y: -8.6, lh: 6.2, rin: 2.16, lw: .72 }; // measured in Blender (pp_race)
+const laneR = (l) => RC.rin + (l + .5) * RC.lw;
+const lapLen = (r) => 4 * RC.lh + 2 * Math.PI * r;
+function lanePos(r, s) {
+    const L = RC.lh, P = Math.PI * r, T = lapLen(r);
+    s = ((s % T) + T) % T;
+    if (s < L)
+        return [RC.x + s, RC.y - r];
+    s -= L;
+    if (s < P) {
+        const a = -Math.PI / 2 + s / r;
+        return [RC.x + L + Math.cos(a) * r, RC.y + Math.sin(a) * r];
+    }
+    s -= P;
+    if (s < 2 * L)
+        return [RC.x + L - s, RC.y + r];
+    s -= 2 * L;
+    if (s < P) {
+        const a = Math.PI / 2 + s / r;
+        return [RC.x - L + Math.cos(a) * r, RC.y + Math.sin(a) * r];
+    }
+    s -= P;
+    return [RC.x - L + s, RC.y - r];
+}
+const BACK = .9; // dogs wait this far behind the line
+let race = null;
+let nextRace = performance.now() + 30000;
+const raceOpen = () => g.park >= AREAS.find(a => a.key === 'race').lv && !!AART.race;
+const onScreen = (x, y) => { const [X, Y] = W2S(x, y); return X > -80 && X < VW + 80 && Y > -80 && Y < VH + 80; };
+function raceRelease(k) {
+    const d = dogs.get(k), o = owners.get(k);
+    if (d) {
+        d.race = false;
+        d.mode = 'walk';
+        d.wp = [];
+        planDog(d);
+    }
+    if (o) {
+        o.race = false;
+        o.act = 'follow';
+        o.until = performance.now() + 6000;
+    }
+}
+function raceTick(t) {
+    if (!race) {
+        if (!raceOpen() || t < nextRace)
+            return;
+        const pool = [...dogs.values()].filter(d => d.mode !== 'leave' && !d.act && !d.hidden && owners.has(d.k));
+        if (pool.length < 3) {
+            nextRace = t + 15000;
+            return;
+        }
+        pool.sort((p, q) => Math.hypot(p.x - RC.x, p.y - RC.y) - Math.hypot(q.x - RC.x, q.y - RC.y) + (rnd() - .5) * 8); // mostly the dogs nearest the track
+        const picks = pool.slice(0, 4);
+        race = { ph: 'line', t0: t, dogs: picks.map(d => d.k), lane: {}, q: {}, v: {}, done: [] };
+        picks.forEach((d, i) => { race.lane[d.k] = i; d.race = true; d.rb = 0; d.wait = 0; d.pass = undefined; d.around = undefined; d.mode = 'walk'; goTo(d, RC.x - BACK, RC.y - laneR(i)); });
+        picks.forEach((d, i) => { const o = owners.get(d.k); if (!o)
+            return; if (o.seat) {
+            o.seat.taken = null;
+            o.seat = null;
+        } o.race = true; o.act = 'cheer'; o.mode = 'walk'; o.pass = undefined; goTo(o, RC.x - 3.6 + i * 2.4, RC.y - RC.rin - 4 * RC.lw - 1.2); });
+        if (onScreen(RC.x, RC.y))
+            toast('🏁 การแข่งวิ่งกำลังจะเริ่ม!');
+        return;
+    }
+    const R = race;
+    const ds = R.dogs.map(k => dogs.get(k)).filter(Boolean);
+    if (R.ph === 'line') {
+        const at = (d) => Math.hypot(d.x - (RC.x - BACK), d.y - (RC.y - laneR(R.lane[d.k]))) < .4;
+        if (ds.every(at) || t - R.t0 > 35000) {
+            for (const d of ds)
+                if (!at(d)) {
+                    R.dogs = R.dogs.filter(k => k !== d.k);
+                    raceRelease(d.k);
+                }
+            if (R.dogs.length < 2) {
+                R.dogs.forEach(raceRelease);
+                race = null;
+                nextRace = t + 30000;
+                return;
+            }
+            R.ph = 'count';
+            R.t0 = t;
+        }
+    }
+    else if (R.ph === 'count') {
+        if (t - R.t0 > 3000) {
+            R.ph = 'go';
+            R.t0 = t;
+            for (const k of R.dogs) {
+                R.q[k] = 0;
+                R.v[k] = 3.2 + rnd() * .9 + (DOGS[k].style === 'ball' ? .4 : 0);
+            }
+        }
+    }
+    else if (R.ph === 'go') {
+        if (R.done.length >= R.dogs.length || t - R.t0 > 40000) {
+            R.ph = 'done';
+            R.t0 = t;
+            const win = R.done[0];
+            if (win) {
+                const bonus = Math.max(200, Math.round(S.totalRate(g) * 3 / 10) * 10);
+                g.money += bonus;
+                g.wins = g.wins ?? {};
+                g.wins[win] = (g.wins[win] ?? 0) + 1;
+                const d = dogs.get(win);
+                if (d)
+                    d.shine = t + 2600;
+                sfxCoin();
+                save();
+                toast(`🏆 ${DOGS[win].name} ชนะการแข่ง! +${fmt(bonus)}`);
+            }
+        }
+    }
+    else if (t - R.t0 > 2600) {
+        R.dogs.forEach(raceRelease);
+        race = null;
+        nextRace = t + 60000 + rnd() * 60000;
+    }
+}
+function raceDog(d, t, dt) {
+    const R = race;
+    if (!R || !R.dogs.includes(d.k)) {
+        d.race = false;
+        return;
+    }
+    const r = laneR(R.lane[d.k]);
+    if (R.ph === 'line') {
+        d.phase += dt * 6;
+        const sx = RC.x - BACK, sy = RC.y - r;
+        let arrived = step(d, 3.0, dt);
+        if (arrived && Math.hypot(d.x - sx, d.y - sy) > .4) {
+            d.rb = (d.rb ?? 0) + 1;
+            if (d.rb < 20)
+                goTo(d, sx, sy);
+            if (d.rb >= 20 || Math.hypot(d.tx - d.x, d.ty - d.y) < .05)
+                slideTo(d, sx, sy, 3.0, dt);
+            arrived = false;
+        } // blocked on the way: re-plan, then go straight
+        if (arrived) {
+            d.pose = 'stand';
+            d.flip = false;
+        }
+        else {
+            d.pose = 'run';
+            d.mode = 'run';
+        }
+        return;
+    }
+    if (R.ph === 'count') {
+        [d.x, d.y] = lanePos(r, -BACK);
+        d.tx = d.x;
+        d.ty = d.y;
+        d.pose = 'stand';
+        d.flip = false;
+        return;
+    }
+    if (R.done.includes(d.k) || R.ph === 'done') {
+        d.pose = 'stand';
+        d.mode = 'rest';
+        return;
+    }
+    const T = lapLen(r) + BACK, l = R.lane[d.k];
+    R.q[d.k] += R.v[d.k] * (1 + .12 * Math.sin((t - R.t0) / 650 + l * 1.9)) * dt / T;
+    const [x, y] = lanePos(r, -BACK + Math.min(1, R.q[d.k]) * T);
+    if (Math.abs(x - d.x) > 1e-4)
+        d.flip = x < d.x;
+    d.x = x;
+    d.y = y;
+    d.tx = x;
+    d.ty = y;
+    d.mode = 'run';
+    d.phase += dt * 9;
+    d.pose = 'run';
+    if (R.q[d.k] >= 1)
+        R.done.push(d.k);
+}
+function drawRaceSign(t) {
+    const R = race;
+    if (!R || (R.ph !== 'count' && !(R.ph === 'go' && t - R.t0 < 800)))
+        return;
+    const txt = R.ph === 'count' ? String(3 - Math.min(2, Math.floor((t - R.t0) / 1000))) : 'GO!';
+    const [X, Y] = W2S(RC.x, RC.y - RC.rin - 2 * RC.lw, 4.2);
+    const sz = Math.max(26, 56 * Math.min(1.4, cam.s * 2));
+    ctx.save();
+    ctx.font = `800 ${sz}px -apple-system,sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = sz / 7;
+    ctx.strokeStyle = 'rgba(40,40,60,.85)';
+    ctx.strokeText(txt, X, Y);
+    ctx.fillStyle = txt === 'GO!' ? '#FFD34D' : '#fff';
+    ctx.fillText(txt, X, Y);
+    ctx.restore();
+}
 function frame(t) {
     const dt = Math.min(.1, (t - lastT) / 1000);
     lastT = t;
@@ -989,6 +1219,7 @@ function frame(t) {
         lastAccrue = t;
     }
     manageVisitors(t);
+    raceTick(t);
     moveAll(dt, t);
     clampCam();
     draw(t);
@@ -1415,7 +1646,7 @@ function draw(t) {
                 else if (sip)
                     p2 = frameOf(ok, (t - (o.sipAt ?? 0)) % 4200 < 1500 ? 'sipA' : 'sipB', 'stand');
                 const real = META.chars[ok]?.frames.includes(p2) && p2 !== 'stand';
-                const r = drawChar(ok, p2, o.x, o.y, o.flip, cheer && !real ? Math.abs(Math.sin(t / 160)) * 5 * cam.s : 0, wading ? { z: POOL_FLOOR_Z, cutZ: WATER_Z } : {});
+                const r = drawChar(ok, p2, o.x, o.y, o.flip, cheer && !real ? Math.abs(Math.sin(t / 160)) * 5 * cam.s : 0, wading ? { z: POOL_FLOOR_Z, cutZ: WATER_Z } : o.mode === 'sit' && o.seat?.z ? { z: GROUND + o.seat.z, noShadow: true } : {});
                 if (r && cheer && !real)
                     emojiAt('👏', r, t, 0);
                 if (r && sip && !real)
@@ -1426,6 +1657,7 @@ function draw(t) {
                 }
             } });
     items.sort((a, b) => b.y - a.y).forEach(i => i.f());
+    drawRaceSign(t);
     if (g.lv.lights)
         lights(t);
     if (g.cafe)
@@ -1671,7 +1903,7 @@ function dogsSheet() {
         const d = DOGS[k];
         const open = av.includes(k);
         const here = dogs.has(k);
-        return `<div class="it ${open ? '' : 'lock'}"><div class="ic dogic"><img src="${thumb(k)}" style="${open ? '' : 'filter:brightness(0) opacity(.35)'}"></div><div class="t"><b>${open ? d.name : '???'} <span class="muted">· ${d.breed}</span></b>${open ? `ชอบ${d.likes} · เจ้าของ ${d.owner} · มาแล้ว ${g.visits[k] ?? 0} ครั้ง${here ? ' · <em>อยู่ในสวน</em>' : ''}` : `มาเที่ยวเมื่อสนาม Lv.${d.minPark}`}</div></div>`;
+        return `<div class="it ${open ? '' : 'lock'}"><div class="ic dogic"><img src="${thumb(k)}" style="${open ? '' : 'filter:brightness(0) opacity(.35)'}"></div><div class="t"><b>${open ? d.name : '???'} <span class="muted">· ${d.breed}</span></b>${open ? `ชอบ${d.likes} · เจ้าของ ${d.owner} · มาแล้ว ${g.visits[k] ?? 0} ครั้ง${g.wins?.[k] ? ` · 🏆 ${g.wins[k]}` : ''}${here ? ' · <em>อยู่ในสวน</em>' : ''}` : `มาเที่ยวเมื่อสนาม Lv.${d.minPark}`}</div></div>`;
     }).join('');
 }
 function openStory() {
@@ -2071,6 +2303,7 @@ function simCheck(sec) {
     for (let i = 0; i < sec * 30; i++) {
         t += 33.3;
         manageVisitors(t);
+        raceTick(t);
         moveAll(1 / 30, t);
         for (const a of [...dogs.values(), ...owners.values()]) {
             const id = (a.pose ? 'dog:' : 'own:') + a.k;
@@ -2100,7 +2333,7 @@ function simCheck(sec) {
     }
     return { lockedSamples: locked, maxInObjectSec: +(maxIn / 1000).toFixed(1), whereIn, maxStuckSec: +(maxStill / 1000).toFixed(1), worst, agents: dogs.size + owners.size };
 }
-window.__game = { walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
+window.__game = { raceTick, SEATS, get race() { return race; }, set nextRace(v) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator)
     navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => { });
 // ---------- sound: only a soft coin, nature ambience, and an occasional quiet bark (all from files)
