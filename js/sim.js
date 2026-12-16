@@ -46,8 +46,9 @@ export function zoneRate(g, z) {
     if (z === 'cafe' && !g.cafe)
         return 0;
     const raw = zoneItems(z).reduce((s, i) => s + itemIncome(i, g.lv[i.key]), 0) + (z === 'park' ? 20 + 10 * (g.park - 1) : 0);
-    return raw * (1 + bonusPct(g) / 100);
+    return raw * (1 + (bonusPct(g) + helperPct(g)) / 100);
 }
+export function helperPct(g) { return g.my ? Math.min(30, 3 * (g.my.lv - 1)) : 0; } // own dog's level raises park income
 export function totalRate(g) { return zoneRate(g, 'park') + zoneRate(g, 'cafe'); }
 export function capacity(g) { return Math.min(10, 2 + g.park); }
 // ---- time: coins pile up above each zone, at most 8 hours' worth

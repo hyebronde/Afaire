@@ -205,8 +205,8 @@ const SEATS: Seat[] = [
 // ---------- agents
 let rs = 7; const rnd = () => (rs = rs * 16807 % 2147483647) / 2147483647;
 type DogPose = 'stand' | 'walkA' | 'walkB' | 'run' | 'sniff' | 'sleep';
-interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number]; toy?: boolean; wp?: [number, number][]; pass?: string; act?: 'swim' | 'mud' | 'bath'; ph?: number; actUntil?: number; dirty?: boolean; hidden?: boolean; shine?: number; race?: boolean; rb?: number }
-interface Owner { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'stand' | 'sit' | 'leave'; act: 'follow' | 'sit' | 'play' | 'cafe' | 'leave' | 'wade' | 'cheer' | 'watch'; until: number; flip: boolean; phase: number; seat: Seat | null; wp?: [number, number][]; pass?: string; sipAt?: number; race?: boolean }
+interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number]; toy?: boolean; wp?: [number, number][]; pass?: string; act?: 'swim' | 'mud' | 'bath'; ph?: number; actUntil?: number; dirty?: boolean; hidden?: boolean; shine?: number; race?: boolean; rb?: number; ev?: number; vip?: boolean }
+interface Owner { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'stand' | 'sit' | 'leave'; act: 'follow' | 'sit' | 'play' | 'cafe' | 'leave' | 'wade' | 'cheer' | 'watch'; until: number; flip: boolean; phase: number; seat: Seat | null; wp?: [number, number][]; pass?: string; sipAt?: number; race?: boolean; ev?: number }
 const dogs = new Map<DogKey, Dog>(); const owners = new Map<DogKey, Owner>();
 const GATE: [number, number] = [0, -16.9];
 function randomFree(cx = 0, cy = .56, r = OUTER_R): [number, number] {
@@ -236,7 +236,7 @@ function arrive(k: DogKey, count = true, inside = false) {
   if (count) { S.visit(g, k); save(); }
 }
 function leave(k: DogKey) {
-  const d = dogs.get(k), o = owners.get(k); if (d) { if (d.act === 'bath' || d.hidden || d.race) return; d.act = undefined; d.pass = undefined; d.mode = 'leave'; goTo(d, GATE[0], GATE[1] - 1); d.wait = 0; }
+  const d = dogs.get(k), o = owners.get(k); if (d) { if (d.act === 'bath' || d.hidden || d.race || d.ev) return; d.act = undefined; d.pass = undefined; d.mode = 'leave'; goTo(d, GATE[0], GATE[1] - 1); d.wait = 0; }
   if (o) { if (o.seat) o.seat.taken = null; o.seat = null; o.act = 'leave'; goTo(o, GATE[0] + .5, GATE[1] - 1); }
 }
 let nextChange = performance.now() + 3000;
@@ -342,6 +342,7 @@ function actDog(d: Dog, t: number, dt: number) {
 function moveAll(dt: number, t: number) {
   for (const d of dogs.values()) {
     d.phase += dt * (d.mode === 'run' ? 9 : 6);
+    if (d.ev) { evDog(d, t, dt); continue; }
     if (d.race) { raceDog(d, t, dt); continue; }
     if (unlockNudge(d, dt)) continue;
     if (d.mode === 'leave' && !d.wp?.length && Math.hypot(d.tx - GATE[0], d.ty - GATE[1] + 1) > .6) { goTo(d, GATE[0], GATE[1] - 1); if (Math.hypot(d.tx - d.x, d.ty - d.y) < .05) straightTo(d, GATE[0], GATE[1] - 1, 2.2, dt); }
@@ -367,6 +368,7 @@ function moveAll(dt: number, t: number) {
     { const c = cellOf(o.x, o.y);                                          // standing up from a bench: step off it first
       if (o.mode !== 'sit' && o.act !== 'sit' && c >= 0 && navCell[c] > 0 && navLayers[navCell[c]] !== o.pass) {
         const n = nearestOpen(c); if (n >= 0) { const [x, y] = cellXY(n); o.tx = x; o.ty = y; o.wp = []; const esc0 = navCell[c]; const nx = o.x + Math.sign(x - o.x) * Math.min(Math.abs(x - o.x), 1.3 * dt), ny = o.y + Math.sign(y - o.y) * Math.min(Math.abs(y - o.y), 1.3 * dt); const nc = cellOf(nx, ny); if (nc >= 0 && navCell[nc] !== -1) { o.x = nx; o.y = ny; void esc0; /* escaping may cross a neighbouring object (bench + side seat) */ } o.mode = 'walk'; continue; } } }
+    if (o.ev) { o.mode = 'stand'; o.tx = o.x; o.ty = o.y; o.wp = []; const d2 = dogs.get(o.k); if (d2) o.flip = d2.x < o.x; continue; }
     if (o.race) {
       const done = step(o, 2.6, dt); o.mode = done ? 'stand' : 'run'; o.act = 'cheer'; if (done) o.flip = RC.x < o.x; continue; }
     if (o.act === 'leave') { o.mode = 'walk'; if (stuckCheck(o, t) || (!o.wp?.length && Math.hypot(o.tx - GATE[0] - .5, o.ty - GATE[1] + 1) > .6)) { goTo(o, GATE[0] + .5, GATE[1] - 1); if (Math.hypot(o.tx - o.x, o.ty - o.y) < .05) straightTo(o, GATE[0] + .5, GATE[1] - 1, 1.6, dt); } const atGate = Math.hypot(o.x - GATE[0] - .5, o.y - GATE[1] + 1) < 1; if (atGate && d) { o.tx = o.x; o.ty = o.y; o.wp = []; o.mode = 'stand'; continue; }   // wait at the gate for the dog
@@ -436,7 +438,7 @@ function raceRelease(k: DogKey) {
 function raceTick(t: number) {
   if (!race) {
     if (!raceOpen() || t < nextRace) return;
-    const pool = [...dogs.values()].filter(d => d.mode !== 'leave' && !d.act && !d.hidden && owners.has(d.k));
+    const pool = [...dogs.values()].filter(d => d.mode !== 'leave' && !d.act && !d.hidden && !d.ev && !d.vip && owners.has(d.k));
     if (pool.length < 3) { nextRace = t + 15000; return; }
     pool.sort((p, q) => Math.hypot(p.x - RC.x, p.y - RC.y) - Math.hypot(q.x - RC.x, q.y - RC.y) + (rnd() - .5) * 8);   // mostly the dogs nearest the track
     const picks = pool.slice(0, 4);
@@ -484,10 +486,211 @@ function drawRaceSign(t: number) {
   ctx.save(); ctx.font = `800 ${sz}px -apple-system,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.lineWidth = sz / 7; ctx.strokeStyle = 'rgba(40,40,60,.85)'; ctx.strokeText(txt, X, Y); ctx.fillStyle = txt === 'GO!' ? '#FFD34D' : '#fff'; ctx.fillText(txt, X, Y); ctx.restore();
 }
+// ---------- my dog: adopted once (random breed + colour, named by the player); it helps with events the player taps
+const TINTS: { n: string; c: number[] | null }[] = [{ n: 'สีดั้งเดิม', c: null }, { n: 'สีช็อกโกแลต', c: [118, 70, 40] }, { n: 'สีครีม', c: [232, 208, 160] }, { n: 'สีเทาเงิน', c: [150, 152, 162] }, { n: 'สีดำ', c: [62, 56, 56] }, { n: 'สีส้มแดง', c: [206, 112, 52] }];
+const HELPER_XP = [0, 10, 25, 45, 70, 100, 140, 190, 250, 320];            // xp needed for Lv.1, 2, 3 ...
+const helperLv = (xp: number) => HELPER_XP.filter(v => xp >= v).length;
+let myDog: (Dog & { task?: number; at?: number }) | null = null;
+function tintSheet(src: CanvasImageSource & { width: number; height: number }, c: number[] | null) {
+  const cv2 = document.createElement('canvas'); cv2.width = src.width; cv2.height = src.height; const x = cv2.getContext('2d')!; x.drawImage(src, 0, 0);
+  if (!c) return cv2;
+  const d = x.getImageData(0, 0, cv2.width, cv2.height), p = d.data, lc = (c[0] + c[1] + c[2]) / 765;
+  for (let i = 0; i < p.length; i += 4) {
+    if (p[i + 3] < 8) continue; const r = p[i], gg = p[i + 1], b = p[i + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+    const l = (mx + mn) / 510, sat = mx ? (mx - mn) / mx : 0; if (l < .16 || l > .97) continue;           // eyes, nose, highlights stay
+    const w = Math.min(1, sat * 2.4) * (r >= b ? 1 : .25); if (w <= .02) continue;                          // only warm coloured fur
+    const k = Math.min(1.6, l / lc); for (let j = 0; j < 3; j++) p[i + j] = p[i + j] + (Math.min(255, c[j] * k) - p[i + j]) * w;
+  }
+  x.putImageData(d, 0, 0); return cv2;
+}
+function setupMyDog() {
+  if (!g.my || myDog) return; const base = g.my.k; const im = IMG['S_' + base]; if (!im?.width || !META.chars[base]) return;
+  META.chars.me = META.chars[base]; IMG.S_me = tintSheet(im, TINTS[g.my.tint]?.c ?? null) as any;
+  const [x, y] = randomFree(); myDog = { k: 'me' as DogKey, x, y, tx: x, ty: y, mode: 'walk', pose: 'stand', wait: 1, flip: false, phase: 0, since: 0, loops: 0 };
+}
+function myStep(t: number, dt: number) {
+  setupMyDog(); const m = myDog; if (!m || !g.my) return;
+  m.phase += dt * (m.mode === 'run' ? 9 : 6);
+  const ev = evs.find(e => e.id === m.task);
+  if (m.task !== undefined && !ev) m.task = undefined;
+  if (ev) {                                                                  // on a job: run to the dog that needs help
+    const tg = evTarget(ev); if (!tg) { m.task = undefined; return; }
+    if (!m.at || t - m.at > 500) { goTo(m, tg[0], tg[1]); m.at = t; }
+    const sp = 2.6 + .35 * g.my.lv; const done = step(m, sp, dt);
+    if (Math.hypot(m.x - tg[0], m.y - tg[1]) < 1.1 || (done && Math.hypot(m.tx - tg[0], m.ty - tg[1]) < 1.2)) { m.task = undefined; evHelped(ev, t); m.mode = 'walk'; m.pose = 'stand'; m.wait = 1.5; return; }
+    if (done && Math.hypot(m.x - tg[0], m.y - tg[1]) > 1.2) { slideTo(m, tg[0], tg[1], sp, dt); }
+    m.mode = 'run'; m.pose = 'run'; return;
+  }
+  if (m.wait > 0) { m.wait -= dt; m.pose = m.wait > .8 && m.loops % 2 ? 'sniff' : 'stand'; return; }
+  if (step(m, 1.5, dt)) { m.loops++; m.wait = 1.5 + rnd() * 3; const [x, y] = randomFree(); goTo(m, x, y); m.mode = 'walk'; return; }
+  m.mode = 'walk'; m.pose = Math.floor(m.phase) % 2 ? 'walkB' : 'walkA';
+}
+function drawMyDog(t: number) {
+  const m = myDog; if (!m || !g.my) return;
+  const lift = m.pose === 'run' ? Math.abs(Math.sin(m.phase)) * 6 * cam.s : 0;
+  const r = drawChar('me', m.pose, m.x, m.y, m.flip, lift); if (!r) return;
+  hits.push({ kind: 'me', id: 'me', ...r }); charRects.push({ ...r, wy: m.y });
+  const ev = evs.find(e => e.id === m.task);
+  const label = `${g.my.name}${ev ? (ev.type === 'sick' ? ' 🩹' : ' 💨') : ''}`;
+  ctx.save(); ctx.font = `700 ${Math.round(Math.max(11, Math.min(15, 26 * cam.s)))}px -apple-system,sans-serif`; const tw = ctx.measureText(label).width + 14, th = Math.max(17, Math.min(22, 36 * cam.s));
+  const X = r.x + r.w / 2, Y = r.y + r.h * .12 - th - 2; ctx.fillStyle = '#7B6CF6'; ctx.beginPath(); ctx.roundRect(X - tw / 2, Y, tw, th, th / 2); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, X, Y + th / 2 + 1); ctx.restore();
+}
+
+// ---------- events: dogs fighting, a lost dog, a sick dog, a VIP guest
+type EvType = 'fight' | 'lost' | 'sick' | 'vip';
+interface Ev { id: number; type: EvType; t0: number; until: number; a: DogKey; b?: DogKey; ph: number; help?: boolean; need?: number; needAt?: number; done?: number }
+const EV_LV: Record<EvType, number> = { fight: 1, sick: 1, lost: 2, vip: 3 };
+const EV_XP: Record<EvType, number> = { fight: 2, sick: 3, lost: 3, vip: 6 };
+const EV_MIN: Record<EvType, number> = { fight: 1.5, sick: 2, lost: 2, vip: 8 };   // reward in minutes of income
+const VIP_NEEDS = ['💧', '🎾', '🦴'];
+const evs: Ev[] = []; let evSeq = 1; let nextEv = performance.now() + 40000;
+const evRects = new Map<string, { x: number; y: number; w: number; h: number }>();
+const freeDog = (d: Dog) => d.mode !== 'leave' && !d.act && !d.hidden && !d.race && d.ev === undefined && !d.vip && owners.has(d.k) && inPark(d.x, d.y);
+const inPark = (x: number, y: number) => Math.hypot(x, y - .56) < OUTER_R + .5;
+const evReward = (ty: EvType, f = 1) => Math.max(50, Math.round(S.totalRate(g) * EV_MIN[ty] * f / 10) * 10);
+function evTarget(ev: Ev): [number, number] | null {
+  const a = dogs.get(ev.a); if (!a) return null;
+  if (ev.type === 'fight') { const b = dogs.get(ev.b!); return b ? [(a.x + b.x) / 2, (a.y + b.y) / 2 - .4] : [a.x, a.y - .4]; }
+  return [a.x + (a.x > 0 ? -.7 : .7), a.y - .3];
+}
+function evTick(t: number) {
+  if (!g.my) return;
+  for (const ev of [...evs]) {
+    if (!dogs.has(ev.a) && ev.type !== 'vip') { evEnd(ev, t, false, true); continue; }
+    if (t > ev.until) { evEnd(ev, t, false); continue; }
+    if (ev.type === 'fight' && ev.ph === 0) { const a = dogs.get(ev.a), b = dogs.get(ev.b!); if (!a || !b) { evEnd(ev, t, false, true); continue; }
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 1.1) { ev.ph = 1; ev.t0 = t; ev.until = t + 25000; } else if (t - ev.t0 > 15000) { evEnd(ev, t, false, true); continue; } }
+    if (ev.type === 'lost' && ev.ph === 0) { const a = dogs.get(ev.a)!; if (Math.hypot(a.tx - a.x, a.ty - a.y) < .1 || t - ev.t0 > 12000) { ev.ph = 1; ev.t0 = t; ev.until = t + 50000; const o = owners.get(ev.a); if (o) { o.ev = ev.id; if (o.seat) { o.seat.taken = null; o.seat = null; } o.act = 'follow'; } } }
+    if (ev.type === 'vip') { const a = dogs.get(ev.a); if (!a) { evEnd(ev, t, false, true); continue; }
+      if (ev.need === undefined && (ev.done ?? 0) < VIP_NEEDS.length && t > (ev.needAt ?? 0) && inPark(a.x, a.y)) { ev.need = ev.done ?? 0; } }
+  }
+  if (t < nextEv || evs.length >= 2) return;
+  nextEv = t + 50000 + rnd() * 70000;
+  const lv = g.my.lv, kinds = (Object.keys(EV_LV) as EvType[]).filter(k => lv >= EV_LV[k] && !evs.some(e => e.type === k));
+  if (!kinds.length) return; const ty = kinds[Math.floor(rnd() * kinds.length)];
+  const pool = [...dogs.values()].filter(freeDog); const pick = () => pool.splice(Math.floor(rnd() * pool.length), 1)[0];
+  const ev: Ev = { id: evSeq++, type: ty, t0: t, until: t + 60000, a: '' as DogKey, ph: 0 };
+  if (ty === 'fight') { if (pool.length < 2) return; const a = pick(); pool.sort((p, q) => Math.hypot(p.x - a.x, p.y - a.y) - Math.hypot(q.x - a.x, q.y - a.y)); const b = pool[0];
+    ev.a = a.k; ev.b = b.k; a.ev = b.ev = ev.id; a.wp = []; a.tx = a.x; a.ty = a.y; a.mode = 'rest'; a.pose = 'stand'; b.mode = 'run'; goTo(b, a.x + (b.x < a.x ? -.8 : .8), a.y); }
+  else if (ty === 'sick') { if (!pool.length) return; const a = pick(); ev.a = a.k; a.ev = ev.id; a.wp = []; a.tx = a.x; a.ty = a.y; a.mode = 'rest'; a.pose = 'sleep'; ev.ph = 1; ev.until = t + 40000; }
+  else if (ty === 'lost') { if (!pool.length) return; const a = pick(); const o = owners.get(a.k)!; ev.a = a.k; a.ev = ev.id;
+    let best: [number, number] = randomFree(); for (let i = 0; i < 12; i++) { const p = randomFree(); if (Math.hypot(p[0] - o.x, p[1] - o.y) > Math.hypot(best[0] - o.x, best[1] - o.y)) best = p; }
+    a.mode = 'run'; goTo(a, best[0], best[1]); }
+  else { const k = S.nextVisitor(g, [...dogs.keys()]); if (!k) return; arrive(k); const a = dogs.get(k)!; a.vip = true; ev.a = k; ev.ph = 1; ev.done = 0; ev.needAt = t + 9000; ev.until = t + 130000; }
+  evs.push(ev);
+  const [X, Y] = W2S(...(evTarget(ev) ?? [0, 0])); if (X < 0 || X > VW || Y < 0 || Y > VH) toast(ty === 'fight' ? '💢 มีหมาทะเลาะกันในสวน!' : ty === 'sick' ? '🤒 มีน้องไม่สบาย ไปช่วยหน่อย!' : ty === 'lost' ? '🧭 มีน้องหลงทาง!' : '👑 แขก VIP มาเยี่ยมสวน!');
+  else if (ty === 'vip') toast(`👑 แขก VIP: ${DOGS[ev.a].name} มาเยี่ยมสวน!`);
+}
+function evDog(d: Dog, t: number, dt: number) {
+  const ev = evs.find(e => e.id === d.ev); if (!ev) { d.ev = undefined; return; }
+  d.phase += dt * 6;
+  const hold = () => { d.mode = 'rest'; d.tx = d.x; d.ty = d.y; d.wp = []; };     // standing still on purpose
+  if (ev.type === 'fight') { if (ev.ph === 0 && d.k === ev.b) { if (step(d, 2.4, dt)) { d.pose = 'stand'; hold(); } else { d.pose = 'run'; d.mode = 'run'; } return; }
+    hold(); const o = dogs.get(d.k === ev.a ? ev.b! : ev.a); if (o) d.flip = o.x < d.x; d.pose = ev.ph === 1 && Math.floor(t / 260) % 2 ? 'sniff' : 'stand'; return; }
+  if (ev.type === 'sick') { hold(); d.pose = frameOf(d.k, 'sleep', 'stand') as DogPose; return; }
+  if (ev.type === 'lost') { if (ev.ph === 0) { if (step(d, 2.6, dt)) { d.pose = 'stand'; hold(); } else { d.pose = 'run'; d.mode = 'run'; } return; }
+    hold(); if (dragEv === ev.id) { d.pose = 'walkA'; return; }
+    d.pose = Math.floor(t / 900) % 3 === 0 ? 'sniff' : 'stand'; return; }
+}
+function evRelease(ev: Ev) {
+  for (const k of [ev.a, ev.b]) { if (!k) continue; const d = dogs.get(k); if (d) { d.ev = undefined; d.mode = 'walk'; d.wp = []; planDog(d); } const o = owners.get(k); if (o && o.ev === ev.id) o.ev = undefined; }
+  const v = dogs.get(ev.a); if (ev.type === 'vip' && v) { v.vip = false; leave(ev.a); }
+}
+function evEnd(ev: Ev, t: number, ok: boolean, quiet = false) {
+  const i = evs.indexOf(ev); if (i >= 0) evs.splice(i, 1); evRelease(ev);
+  if (myDog?.task === ev.id) myDog.task = undefined;
+  if (quiet || !g.my) return;
+  const name = DOGS[ev.a]?.name ?? '';
+  if (ok) { const f = ev.type === 'vip' ? 1 : 1; const bonus = evReward(ev.type, f); g.money += bonus; addXp(EV_XP[ev.type]); sfxCoin();
+    const d = dogs.get(ev.a); if (d) d.shine = t + 1800;
+    toast(ev.type === 'fight' ? `${g.my.name}แยกน้องๆ แล้ว! +${fmt(bonus)} · ⭐+${EV_XP.fight}` : ev.type === 'sick' ? `${g.my.name}ช่วย ${name} แล้ว! +${fmt(bonus)} · ⭐+${EV_XP.sick}` : ev.type === 'lost' ? `${name} เจอเจ้าของแล้ว! +${fmt(bonus)} · ⭐+${EV_XP.lost}` : `👑 ดูแล ${name} ครบ! +${fmt(bonus)} · ⭐+${EV_XP.vip}`); }
+  else if (ev.type === 'vip' && (ev.done ?? 0) > 0) { const bonus = evReward('vip', (ev.done ?? 0) / VIP_NEEDS.length * .5); g.money += bonus; addXp(2); toast(`👑 ${name}กลับแล้ว ดูแลได้ ${ev.done}/${VIP_NEEDS.length} · +${fmt(bonus)}`); }
+  else if (ev.type === 'fight' || ev.type === 'sick') { g.satBonus = Math.max(-6, g.satBonus - 1); toast(ev.type === 'fight' ? '💢 ปล่อยให้ทะเลาะนานไป · ความพอใจ -1' : `🤒 เจ้าของพา ${name} กลับบ้านแล้ว · ความพอใจ -1`); if (ev.type === 'sick') leave(ev.a); }
+  else if (ev.type === 'lost') { const d = dogs.get(ev.a), o = owners.get(ev.a); if (d && o) goTo(d, o.x, o.y); }
+  save();
+}
+function evHelped(ev: Ev, t: number) {
+  if (ev.type === 'vip') { ev.done = (ev.done ?? 0) + 1; ev.need = undefined; ev.needAt = t + 6000; const d = dogs.get(ev.a); if (d) d.shine = t + 900;
+    if (ev.done >= VIP_NEEDS.length) evEnd(ev, t, true); return; }
+  if (ev.type === 'fight' || ev.type === 'sick') evEnd(ev, t, true);
+}
+function addXp(n: number) {
+  if (!g.my) return; const before = g.my.lv; g.my.xp += n; g.my.lv = helperLv(g.my.xp);
+  if (g.my.lv > before) { const unlock = (Object.keys(EV_LV) as EvType[]).filter(k => EV_LV[k] === g.my!.lv).map(k => k === 'lost' ? 'หมาหลง' : k === 'vip' ? 'แขก VIP' : k);
+    setTimeout(() => toast(`🎉 ${g.my!.name} เป็นผู้ช่วย Lv.${g.my!.lv} · รายได้สนาม +${S.helperPct(g)}%${unlock.length ? ' · เปิด' + unlock.join(', ') : ''}`), 2700); }
+}
+function evIcon(ev: Ev): [string, string] { return ev.type === 'fight' ? ['💢', 'แตะแยก!'] : ev.type === 'sick' ? ['🤒', 'แตะช่วย'] : ev.type === 'lost' ? (ev.ph === 1 ? ['🥺', 'ลากไปหาเจ้าของ'] : ['', '']) : ev.need !== undefined ? [VIP_NEEDS[ev.need], 'แตะดูแล'] : ['', '']; }
+function drawEvents(t: number) {
+  for (const ev of evs) {
+    const [ic, tip] = evIcon(ev); if (!ic) continue; if (ev.type === 'fight' && ev.ph === 0) continue;
+    const a = dogs.get(ev.a); if (!a) continue; const r = evRects.get(ev.a);
+    let X: number, Y: number;
+    if (ev.type === 'fight') { const b = dogs.get(ev.b!)!; [X, Y] = W2S((a.x + b.x) / 2, (a.y + b.y) / 2, 1.25); } else if (r) { X = r.x + r.w / 2; Y = r.y + r.h * .05 - 22; } else[X, Y] = W2S(a.x, a.y, 1.1);
+    const R = 19, frac = Math.max(0, (ev.until - t) / (ev.until - ev.t0)), helping = myDog?.task === ev.id;
+    ctx.save(); ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 8; ctx.beginPath(); ctx.arc(X, Y, R, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.strokeStyle = frac < .3 ? '#FF5A4E' : '#FF9A3C'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(X, Y, R - 2, -Math.PI / 2, -Math.PI / 2 + 6.283 * frac); ctx.stroke();
+    ctx.font = '20px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(ic, X, Y + 1);
+    const lab = dragEv === ev.id ? '' : helping ? `${g.my!.name}กำลังไป…` : tip; ctx.font = '700 12px -apple-system,sans-serif'; const tw = ctx.measureText(lab).width + 14;
+    if (lab) { ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.beginPath(); ctx.roundRect(X - tw / 2, Y - R - 24, tw, 20, 10); ctx.fill(); ctx.fillStyle = '#5A5870'; ctx.fillText(lab, X, Y - R - 13.5); } ctx.restore();
+    if (ev.type === 'lost' && r) hits.push({ kind: 'lost', id: String(ev.id), x: r.x - 8, y: Math.min(r.y, Y - R) - 8, w: r.w + 16, h: r.y + r.h - Math.min(r.y, Y - R) + 16 });
+    else hits.push({ kind: 'ev', id: String(ev.id), x: X - R - 10, y: Y - R - 26, w: 2 * R + 20, h: 2 * R + 34 });
+    if (ev.type === 'lost' && ev.ph === 1) { const o = owners.get(ev.a); if (o) { const [OX, OY] = W2S(o.x, o.y, 2.0); ctx.save(); ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 6; ctx.beginPath(); ctx.arc(OX, OY - 12, 13, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0; ctx.font = '15px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('❓', OX, OY - 11); ctx.restore();   // the owner looking for the dog
+      if (dragEv === ev.id) { const [DX, DY] = W2S(a.x, a.y, .5); ctx.save(); ctx.setLineDash([9, 7]); ctx.lineWidth = 4; ctx.strokeStyle = '#FF8A3C'; ctx.beginPath(); ctx.moveTo(DX, DY); ctx.lineTo(OX, OY + 4); ctx.stroke(); ctx.restore(); } } }
+  }
+}
+function evTap(id: number) {
+  const ev = evs.find(e => e.id === id); if (!ev || !myDog || !g.my) return;
+  if (ev.type === 'vip' && ev.need === undefined) return;
+  myDog.task = ev.id; myDog.at = 0; myDog.wait = 0; S.track(g, 'd_play');
+}
+// dragging a lost dog back to its owner
+let dragEv: number | null = null;
+function S2W(X: number, Y: number): [number, number] {
+  const a = META.base.aff, bx = cam.x + (X - VW / 2) / cam.s - a.o[0] - a.ez[0] * GROUND, by = cam.y + (Y - VH / 2) / cam.s - a.o[1] - a.ez[1] * GROUND;
+  const det = a.ex[0] * a.ey[1] - a.ey[0] * a.ex[1]; return [(bx * a.ey[1] - a.ey[0] * by) / det, (a.ex[0] * by - bx * a.ex[1]) / det];
+}
+function dragMove(X: number, Y: number) {
+  const ev = evs.find(e => e.id === dragEv); const d = ev && dogs.get(ev.a); if (!ev || !d) { dragEv = null; return; }
+  const [x, y] = S2W(X, Y + 18); const c = cellOf(x, y); if (c >= 0 && navCell[c] !== -1) { if (Math.abs(x - d.x) > .01) d.flip = x < d.x; d.x = x; d.y = y; d.tx = x; d.ty = y; d.wp = []; }
+}
+function dragEnd() {
+  const ev = evs.find(e => e.id === dragEv); dragEv = null; if (!ev) return; const d = dogs.get(ev.a), o = owners.get(ev.a); if (!d) return;
+  const c = cellOf(d.x, d.y); if (c >= 0 && navCell[c] > 0) { const n = nearestOpen(c); if (n >= 0) [d.x, d.y] = cellXY(n); }
+  if (o && Math.hypot(d.x - o.x, d.y - o.y) < 1.8) evEnd(ev, performance.now(), true);
+}
+function helperHud(t: number) {
+  const el2 = $('#helper'); if (!g.my) { el2.style.display = 'none'; return; } el2.style.display = '';
+  const urgent = [...evs].filter(e => !(e.type === 'fight' && e.ph === 0) && !(e.type === 'lost' && e.ph === 0)).sort((a, b) => a.until - b.until)[0];
+  let h: string;
+  if (urgent) { const left = Math.max(0, Math.ceil((urgent.until - t) / 1000)); const nm = DOGS[urgent.a]?.name ?? '';
+    const txt = urgent.type === 'fight' ? '💢 หมาทะเลาะกัน · แตะแยก' : urgent.type === 'sick' ? `🤒 ${nm} ไม่สบาย · แตะช่วย` : urgent.type === 'lost' ? `🧭 ${nm} หลงทาง · ลากไปหาเจ้าของ` : `👑 VIP ${nm} · ดูแล ${urgent.done ?? 0}/${VIP_NEEDS.length}`;
+    h = `<span class="ev">${txt} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span>`; }
+  else { const lv = g.my.lv, lo = HELPER_XP[lv - 1] ?? 0, hi = HELPER_XP[lv] ?? lo + 100; const pct = Math.min(100, (g.my.xp - lo) / (hi - lo) * 100);
+    h = `<span>🐶 ${esc(g.my.name)} · ผู้ช่วย Lv.${lv} · ⭐ ${g.my.xp}/${hi}</span><i class="bar"><b style="width:${pct}%"></b></i>`; }
+  if (el2.dataset.h !== h) { el2.innerHTML = h; el2.dataset.h = h; }
+}
+const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as Record<string, string>)[c]);
+// adoption: offered once the park reaches Lv.2; the roll is saved so reopening the app shows the same dog
+function adoptCheck() {
+  if (g.my || g.park < 2 || $('#adopt').classList.contains('on') || $('#storywrap').classList.contains('on')) return;
+  if (!g.adoptRoll) { const keys = Object.keys(DOGS) as DogKey[]; g.adoptRoll = { k: keys[Math.floor(Math.random() * keys.length)], tint: Math.floor(Math.random() * TINTS.length) }; save(); }
+  const { tint } = g.adoptRoll; const k = g.adoptRoll.k as DogKey; const im = IMG['S_' + k]; if (!im?.width) return;
+  const sheet = tintSheet(im, TINTS[tint].c), m = META.chars[k]; const c2 = document.createElement('canvas'); c2.width = m.fw; c2.height = m.fh; c2.getContext('2d')!.drawImage(sheet, 0, 0, m.fw, m.fh, 0, 0, m.fw, m.fh);
+  $('#adopt-img').setAttribute('src', c2.toDataURL()); $('#adopt-tags').innerHTML = `<span>${DOGS[k].breed}</span><span>${TINTS[tint].n}</span><span>ชอบ${DOGS[k].likes}</span>`;
+  $('#adopt').classList.add('on');
+}
+function bindAdopt() { $('#adopt-go').addEventListener('click', () => {
+  const name = ($('#adopt-name') as HTMLInputElement).value.trim().slice(0, 12); if (!name) { ($('#adopt-name') as HTMLInputElement).focus(); toast('ตั้งชื่อน้องก่อนนะ'); return; }
+  const r = g.adoptRoll!; g.my = { k: r.k, tint: r.tint, name, xp: 0, lv: 1 }; g.adoptRoll = undefined; save();
+  $('#adopt').classList.remove('on'); setupMyDog(); if (myDog) { focusWorld(myDog.x, myDog.y); myDog.shine = performance.now() + 2500; }
+  toast(`${name} มาอยู่ที่สวนแล้ว! คอยแตะงานด่วนให้${name}ไปช่วย`); nextEv = performance.now() + 25000;
+}); }
+let lastAdopt = 0;
 function frame(t: number) {
   const dt = Math.min(.1, (t - lastT) / 1000); lastT = t;
   if (t - lastAccrue > 250) { S.accrue(g, now()); lastAccrue = t; }
-  manageVisitors(t); raceTick(t); moveAll(dt, t); clampCam(); draw(t); updateHud(t);
+  manageVisitors(t); raceTick(t); evTick(t); moveAll(dt, t); myStep(t, dt); if (t - lastAdopt > 1500) { lastAdopt = t; adoptCheck(); } clampCam(); draw(t); updateHud(t);
   requestAnimationFrame(frame);
 }
 function drawLayer(name: string, pre = 'L_', alpha = 1) {
@@ -634,7 +837,8 @@ function draw(t: number) {
   for (const a of AREAS) { const art = AART[a.key], im = IMG['AO_' + a.key]; if (!art || !im?.width || g.park < a.lv) continue;
     items.push({ y: -1e9, f: () => areaSign(a, false, a.c[1] - a.h[1] * .9) });
     for (const o of art.occ) items.push({ y: o.wy, f: () => { const [X, Y] = SC(KOFF[0] + o.x * KSC, KOFF[1] + o.y * KSC); ctx.drawImage(im, o.sx, 0, o.w, o.h, X, Y, o.w * KSC * cam.s, o.h * KSC * cam.s); } }); }
-  for (const d of dogs.values()) if (!d.hidden) items.push({ y: d.y, f: () => { const lift = d.pose === 'run' ? Math.abs(Math.sin(d.phase)) * 6 * cam.s : 0;
+  for (const d of dogs.values()) if (!d.hidden) items.push({ y: d.y, f: () => { const fighting = d.ev !== undefined && evs.find(e => e.id === d.ev)?.type === 'fight' && evs.find(e => e.id === d.ev)?.ph === 1;
+    const lift = d.pose === 'run' ? Math.abs(Math.sin(d.phase)) * 6 * cam.s : fighting ? Math.abs(Math.sin(t / 55)) * 5 * cam.s : 0;
     const swim = d.act === 'swim' && inEll(POOL, d.x, d.y, .98); const inMud = d.act === 'mud' && d.ph === 1 && inEll(MUD, d.x, d.y, 1);
     const two = Math.floor(t / 380) % 2;
     let pose: string = d.pose, fx: CharFx = { mud: !!d.dirty };
@@ -642,7 +846,9 @@ function draw(t: number) {
     else if (inMud) { pose = frameOf(d.k, Math.floor(t / 520) % 2 ? 'rollB' : 'rollA', d.pose); fx = { ...fx, z: MUD_Z }; }
     else if (d.pose === 'sniff' && d.toy) pose = frameOf(d.k, two ? 'toyB' : 'toyA', 'sniff');
     const r = drawChar(d.k, pose, d.x, d.y, d.flip, lift, fx);
-    if (r && d.shine && t < d.shine) sparkle(r, t); if (r) { hits.push({ kind: 'dog', id: d.k, ...r }); charRects.push({ ...r, wy: d.y }); } } });
+    if (r && d.shine && t < d.shine) sparkle(r, t); if (r) { hits.push({ kind: 'dog', id: d.k, ...r }); charRects.push({ ...r, wy: d.y }); evRects.set(d.k, r); }
+    if (r && d.vip) { ctx.save(); ctx.font = `${Math.max(14, 30 * cam.s)}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText('👑', r.x + r.w / 2, r.y + r.h * .18); ctx.restore(); } } });
+  if (myDog) items.push({ y: myDog.y, f: () => drawMyDog(t) });
   for (const o of owners.values()) items.push({ y: o.mode === 'sit' ? o.y - .05 : o.y - .01, f: () => { const pose = o.mode === 'sit' ? 'sit' : o.mode === 'run' ? 'run' : o.mode === 'walk' ? (Math.floor(o.phase) % 2 ? 'walkB' : 'walkA') : 'stand';
     const wading = o.act === 'wade' && inEll(POOL, o.x, o.y, .98); const cheer = o.act === 'cheer' && o.mode === 'stand';
     const sip = o.act === 'cafe' && !!o.sipAt && o.mode === 'stand'; const ok = 'own_' + o.k;
@@ -655,7 +861,7 @@ function draw(t: number) {
     if (r && cheer && !real) emojiAt('👏', r, t, 0);
     if (r && sip && !real) emojiAt('☕', r, t, 1); if (r) { hits.push({ kind: 'owner', id: o.k, ...r }); charRects.push({ ...r, wy: o.y }); } } });
   items.sort((a, b) => b.y - a.y).forEach(i => i.f());
-  drawRaceSign(t);
+  drawRaceSign(t); drawEvents(t);
   if (g.lv.lights) lights(t);
   if (g.cafe) steam(t);
   placeOverlays();
@@ -702,7 +908,7 @@ function placeOverlays() {
   if (tipDog) { const d = dogs.get(tipDog); const tp = $('#tip'); if (!d) { tp.classList.remove('on'); tipDog = null; } else { const [X, Y] = W2S(d.x, d.y, .9); tp.style.left = Math.max(90, Math.min(VW - 90, X)) + 'px'; tp.style.top = Y + 'px'; } }
 }
 function updateHud(t: number) {
-  $('#money').textContent = fmt(g.money);
+  $('#money').textContent = fmt(g.money); helperHud(t);
   $('#rate').textContent = `+${rate(S.totalRate(g))}/นาที`;
   $('#sat').textContent = String(S.satisfaction(g));
   $('#count').textContent = String([...dogs.values()].filter(a => a.mode !== 'leave').length);
@@ -811,19 +1017,23 @@ function dust(x: number, y: number) { const [X, Y] = W2S(x, y); for (let i = 0; 
 // ---------- input
 const ptrs = new Map<number, { x: number; y: number }>();
 let moved = 0, pinch0 = 0, s0 = 1;
-cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY }); if (ptrs.size === 1) moved = 0; if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); s0 = cam.s; } });
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.offsetX, y: e.offsetY }); if (ptrs.size === 1) { moved = 0; const h = [...hits].reverse().find(h => h.kind === 'lost' && e.offsetX >= h.x && e.offsetX <= h.x + h.w && e.offsetY >= h.y && e.offsetY <= h.y + h.h); dragEv = h ? +h.id : null; } if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = Math.hypot(a.x - b.x, a.y - b.y); s0 = cam.s; } });
 cv.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId); if (!p) return; const dx = e.offsetX - p.x, dy = e.offsetY - p.y; p.x = e.offsetX; p.y = e.offsetY;
-  if (ptrs.size === 1) { moved += Math.abs(dx) + Math.abs(dy); cam.x -= dx / cam.s; cam.y -= dy / cam.s; clampCam(); }
+  if (ptrs.size === 1 && dragEv !== null) { moved += Math.abs(dx) + Math.abs(dy); dragMove(e.offsetX, e.offsetY); }
+  else if (ptrs.size === 1) { moved += Math.abs(dx) + Math.abs(dy); cam.x -= dx / cam.s; cam.y -= dy / cam.s; clampCam(); }
   else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; cam.s = s0 * Math.hypot(a.x - b.x, a.y - b.y) / pinch0; moved = 99; clampCam(); }
 });
-cv.addEventListener('pointerup', e => { const was = ptrs.size; ptrs.delete(e.pointerId); if (was === 1 && moved < 8) tap(e.offsetX, e.offsetY); });
-cv.addEventListener('pointercancel', e => ptrs.delete(e.pointerId));
+cv.addEventListener('pointerup', e => { const was = ptrs.size; ptrs.delete(e.pointerId); if (dragEv !== null) { if (moved >= 8) { dragEnd(); return; } dragEv = null; } if (was === 1 && moved < 8) tap(e.offsetX, e.offsetY); });
+cv.addEventListener('pointercancel', e => { ptrs.delete(e.pointerId); if (dragEv !== null) dragEnd(); });
 cv.addEventListener('wheel', e => { e.preventDefault(); const f = e.deltaY > 0 ? .9 : 1.11; const bx = cam.x + (e.offsetX - VW / 2) / cam.s, by = cam.y + (e.offsetY - VH / 2) / cam.s; cam.s *= f; cam.x = bx - (e.offsetX - VW / 2) / cam.s; cam.y = by - (e.offsetY - VH / 2) / cam.s; clampCam(); }, { passive: false });
 let tipDog: DogKey | null = null;
 function tap(x: number, y: number) {
   $('#tip').classList.remove('on'); tipDog = null;
   const hit = [...hits].reverse().find(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h); if (!hit) return;
+  if (hit.kind === 'ev') { evTap(+hit.id); return; }
+  if (hit.kind === 'lost') { toast('ลากน้องไปหาเจ้าของที่มี ❓ เหนือหัว'); return; }
+  if (hit.kind === 'me' && g.my) { const lo = HELPER_XP[g.my.lv] ?? g.my.xp; $('#tip').innerHTML = `<b>${esc(g.my.name)}</b> · ${DOGS[g.my.k as DogKey].breed} · ${TINTS[g.my.tint].n}<br>ผู้ช่วย Lv.${g.my.lv} · ⭐ ${g.my.xp}/${lo}<br><span class="need">รายได้สนาม +${S.helperPct(g)}% · ยิ่งเลเวลสูงยิ่งช่วยได้เร็ว</span>`; $('#tip').classList.add('on'); return; }
   if (hit.kind === 'dog') { const d = dogs.get(hit.id as DogKey)!; const p = DOGS[d.k]; const act = d.mode === 'run' ? '🏃 วิ่งเล่น' : d.pose === 'sleep' ? '💤 พักผ่อน' : d.pose === 'sniff' ? '👃 ดมกลิ่น' : d.mode === 'leave' ? '👋 กำลังกลับบ้าน' : '🐾 เดินเล่น';
     $('#tip').innerHTML = `<b>${p.name}</b> · ${p.breed}<br>${act}<br><span class="need">ชอบ${p.likes} · มาแล้ว ${g.visits[d.k] ?? 0} ครั้ง</span>`; $('#tip').classList.add('on'); tipDog = d.k; S.track(g, 'd_play'); }
   else if (hit.kind === 'owner') { const k = hit.id as DogKey; const r = S.reviews(g).find(r => r.who === k); const o = owners.get(k)!;
@@ -898,13 +1108,13 @@ loadAll().then(() => {
   if (awayAdded >= 1) toast(`ระหว่างที่ไม่อยู่ เหรียญสะสม ${fmt(awayAdded)} รอให้เก็บ`);
   buildNav();
   for (let i = 0; i < Math.min(3, S.capacity(g)); i++) { const k = S.nextVisitor(g, [...dogs.keys()]); if (k) arrive(k, false, true); }
-  requestAnimationFrame(t => { lastT = t; frame(t); });
+  bindAdopt(); requestAnimationFrame(t => { lastT = t; frame(t); });
 });
 // test hook: run the walkers for a while without drawing, and report anyone inside an object or a locked area, or stuck in place
 function simCheck(sec: number) {
   buildNav(); let t = performance.now(); const inObj = new Map<string, number>(), still = new Map<string, [number, number, number]>(); let maxIn = 0, whereIn = '', maxStill = 0, worst = '', locked = 0;
   for (let i = 0; i < sec * 30; i++) {
-    t += 33.3; manageVisitors(t); raceTick(t); moveAll(1 / 30, t);
+    t += 33.3; manageVisitors(t); raceTick(t); evTick(t); moveAll(1 / 30, t); myStep(t, 1 / 30);
     for (const a of [...dogs.values(), ...owners.values()] as any[]) {
       const id = (a.pose ? 'dog:' : 'own:') + a.k; const c = cellOf(a.x, a.y);
       if (c >= 0 && navCell[c] === -1 && !(Math.abs(a.x) < 1.1 && a.y < 0)) locked++;
@@ -917,7 +1127,7 @@ function simCheck(sec: number) {
   }
   return { lockedSamples: locked, maxInObjectSec: +(maxIn / 1000).toFixed(1), whereIn, maxStuckSec: +(maxStill / 1000).toFixed(1), worst, agents: dogs.size + owners.size };
 }
-(window as any).__game = { raceTick, SEATS, get race() { return race; }, set nextRace(v: number) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
+(window as any).__game = { hitsNow: () => hits, w2s: (x: number, y: number) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v: number) { nextEv = v; }, dragTest: (k: string, x: number, y: number) => { const ev = evs.find(e => e.a === k); if (!ev) return; dragEv = ev.id; const d = dogs.get(ev.a as DogKey)!; d.x = x; d.y = y; dragEnd(); }, raceTick, SEATS, get race() { return race; }, set nextRace(v: number) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
 
 // ---------- sound: only a soft coin, nature ambience, and an occasional quiet bark (all from files)
