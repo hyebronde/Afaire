@@ -19,7 +19,7 @@ ok('expanding the park: cost, money check, +฿10/min, +1 dog, items unlock', ()
 });
 ok('park stops at Lv.12', () => { const g = S.newGame(T0); g.money = 1e9; for (let i = 0; i < 15; i++) S.expand(g, T0); assert.equal(g.park, 12); assert.match(S.canExpand(g), /ใหญ่สุด/); });
 ok('new dogs visit only from their park level', () => {
-  const g = S.newGame(T0); assert.equal(S.dogsAvailable(g).length, 6); g.park = 3; assert.equal(S.dogsAvailable(g).length, 13); g.park = 8; assert.equal(S.dogsAvailable(g).length, 26);
+  const g = S.newGame(T0); assert.equal(S.dogsAvailable(g).length, 6); g.park = 3; assert.equal(S.dogsAvailable(g).length, 17); g.park = 8; assert.equal(S.dogsAvailable(g).length, 38); g.park = 12; assert.equal(S.dogsAvailable(g).length, 42);
 });
 ok('mud without a bath costs 2 satisfaction', () => {
   const g = S.newGame(T0); g.park = 5; g.money = 1e7; const s0 = S.satisfaction(g); S.upgrade(g, 'mud', T0); assert.equal(S.satisfaction(g), s0 + 5 - 2); S.upgrade(g, 'bath', T0); assert.equal(S.satisfaction(g), s0 + 5 + 8);

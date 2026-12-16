@@ -95,6 +95,22 @@ export const DOGS = {
     smoky: { key: 'smoky', name: 'Smoky', breed: 'เฟรนช์บูลด็อก สีเทา', style: 'quiet', likes: 'อาบน้ำ', likeItem: 'bath', minPark: 7, owner: 'คุณป้าศรี' },
     cinnamon: { key: 'cinnamon', name: 'อบเชย', breed: 'ฮัสกี้ สีแดง', style: 'ball', likes: 'ว่ายน้ำ', likeItem: 'pool', minPark: 7, owner: 'พี่บอล' },
     choco: { key: 'choco', name: 'ช็อกโก', breed: 'ชิวาวา ช็อกโกแลต', style: 'edge', likes: 'ของเล่นชิ้นเล็ก', likeItem: 'toys', minPark: 8, owner: 'น้องข้าวหอม' },
+    pug: { key: 'pug', name: 'บัตเตอร์', breed: 'ปั๊ก', style: 'quiet', likes: 'งีบในร่ม', likeItem: 'shade', minPark: 2, owner: 'ป้าจุ๋ม' },
+    muttbrown: { key: 'muttbrown', name: 'ข้าวตัง', breed: 'พันทาง สีน้ำตาล', style: 'wander', likes: 'เดินสำรวจทั่วสนาม', likeItem: 'tunnel', minPark: 2, owner: 'ลุงสมชาย' },
+    shihtzu: { key: 'shihtzu', name: 'ขนมปัง', breed: 'ชิสุ', style: 'quiet', likes: 'นั่งบนม้านั่งกับเจ้าของ', likeItem: 'seats', minPark: 3, owner: 'คุณนิด' },
+    labrador: { key: 'labrador', name: 'บราวนี่', breed: 'ลาบราดอร์', style: 'ball', likes: 'คาบลูกบอลกลับมา', likeItem: 'pool', minPark: 3, owner: 'พี่เก่ง' },
+    bangkaew: { key: 'bangkaew', name: 'ข้าวปุ้น', breed: 'บางแก้ว', style: 'edge', likes: 'เฝ้าขอบสนาม', likeItem: 'hurdle', minPark: 4, owner: 'น้าแดง' },
+    maltese: { key: 'maltese', name: 'สำลี', breed: 'มอลทีส', style: 'quiet', likes: 'อาบน้ำหอมๆ', likeItem: 'bath', minPark: 4, owner: 'น้องมุก' },
+    yorkie: { key: 'yorkie', name: 'ยอยอ', breed: 'ยอร์คเชียร์', style: 'edge', likes: 'วิ่งดมกลิ่นใหม่', likeItem: 'toys', minPark: 5, owner: 'พี่ฝ้าย' },
+    muttspot: { key: 'muttspot', name: 'จุดจุด', breed: 'พันทาง ดำด่าง', style: 'wander', likes: 'ลุยโคลน', likeItem: 'mud', minPark: 5, owner: 'พี่โจ้' },
+    bichon: { key: 'bichon', name: 'มาร์ชแมลโลว์', breed: 'บิชอง', style: 'wander', likes: 'กระโดดดึ๋งๆ', likeItem: 'tire', minPark: 6, owner: 'น้องเฟิร์น' },
+    minpin: { key: 'minpin', name: 'พริกไทย', breed: 'มินิพินเชอร์', style: 'ball', likes: 'วิ่งเร็วจี๋', likeItem: 'weave', minPark: 6, owner: 'พี่เอ็ม' },
+    papillon: { key: 'papillon', name: 'ผีเสื้อ', breed: 'ปาปิยอง', style: 'edge', likes: 'ลอดอุโมงค์', likeItem: 'tunnel', minPark: 7, owner: 'คุณแก้ว' },
+    cavalier: { key: 'cavalier', name: 'ชาไทย', breed: 'คาวาเลียร์', style: 'quiet', likes: 'ให้คนลูบหัว', likeItem: 'seats', minPark: 7, owner: 'ป้าหน่อย' },
+    samoyed: { key: 'samoyed', name: 'หิมะ', breed: 'ซามอยด์', style: 'wander', likes: 'ยิ้มให้ทุกคน', likeItem: 'water', minPark: 9, owner: 'พี่ไอซ์' },
+    akita: { key: 'akita', name: 'ฮาจิ', breed: 'อากิตะ', style: 'quiet', likes: 'รอเจ้าของอย่างสงบ', likeItem: 'quiet', minPark: 9, owner: 'คุณตาประยูร' },
+    chowchow: { key: 'chowchow', name: 'หมีพูห์', breed: 'เชาเชา', style: 'quiet', likes: 'นอนกลิ้งในร่ม', likeItem: 'shade', minPark: 10, owner: 'พี่ปุ๊ก' },
+    malamute: { key: 'malamute', name: 'วูล์ฟ', breed: 'อลาสกัน มาลามิวท์', style: 'ball', likes: 'ลากของเล่นชิ้นใหญ่', likeItem: 'aframe', minPark: 11, owner: 'พี่ภูมิ' },
 };
 export const DOG_ORDER = Object.keys(DOGS);
 export const TODOS = [
