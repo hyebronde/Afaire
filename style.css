@@ -148,3 +148,11 @@ body.fx-strong{--dof:6px;--haze:.45;--sun:.7;--vig:.32;--warm:.24;--sep:.24;--hu
 #mydog .chips small{color:#C08A2B;font-weight:700}#mydog .note{font-size:11.5px;color:#9A97AC;margin-top:6px;text-align:center}
 #mydog .x{position:absolute;right:10px;top:8px;border:0;background:#F2EFE8;width:30px;height:30px;border-radius:50%;font-size:18px;color:#7A7890}
 .cap .h{pointer-events:auto;cursor:pointer}.cap .h em{font-style:normal;color:#8C92DD;font-weight:700;flex:none}
+
+/* newbie missions chip in the top card */
+.cap .nbchip{margin-top:4px;padding:3px 10px;border-radius:12px;background:#FFF4DC;color:#B4730C}
+.cap .nbchip b{color:#fff;background:#FF9A3C;border-radius:9px;padding:1px 7px;font-size:11px;animation:nbp 1s ease-in-out infinite alternate}
+@keyframes nbp{from{transform:scale(1)}to{transform:scale(1.08)}}
+.nbhero{display:flex;align-items:center;gap:10px;background:#FFF4DC;border-radius:16px;padding:10px 12px;margin:6px 0 10px}
+.nbhero .big{font-size:26px}.nbhero b{display:block;color:#8A5A10}.nbhero span{font-size:12px;color:#9A7A40}
+.it.nbdone{opacity:.55}

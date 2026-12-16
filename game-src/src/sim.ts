@@ -1,5 +1,5 @@
 // Paw Parku — idle simulation (pure, no DOM). Time is real minutes.
-import { BASE_SAT, CAFE_BUILD, PRICE, DAILY, DAILY_BONUS_MIN, DOGS, DOG_ORDER, DogKey, ITEMS, ItemDef, OFFLINE_CAP_MIN, PARK_COST, PARK_MAX, SAVE_VERSION, START_MONEY, STORIES, STORY_SAT, TODOS, ZoneKey } from './data.js';
+import { NEWBIE, NEWBIE_BONUS, BASE_SAT, CAFE_BUILD, PRICE, DAILY, DAILY_BONUS_MIN, DOGS, DOG_ORDER, DogKey, ITEMS, ItemDef, OFFLINE_CAP_MIN, PARK_COST, PARK_MAX, SAVE_VERSION, START_MONEY, STORIES, STORY_SAT, TODOS, ZoneKey } from './data.js';
 
 export interface Daily { day: string; ids: string[]; prog: Record<string, number>; claimed: string[]; bonus: boolean }
 export interface Game {
@@ -10,6 +10,7 @@ export interface Game {
   story: { idx: number; ep: number; readyAt: number };  // idx = STORIES index in progress (== length when all done)
   satBonus: number; daily: Daily;
   wins?: Record<string, number>;                        // race wins per dog
+  nb?: { done: string[]; helps: number; lost: number; bonus: boolean };   // newbie missions (only games started after they were added)
   my?: { k: string; tint: number; name: string; xp: number; lv: number; collar?: { c: string; p: string; t: string }; own?: string[] };   // the player's own dog (helper), its collar and bought collar parts
   adoptRoll?: { k: string; tint: number };              // the dog offered for adoption, kept until adopted
 }
@@ -25,7 +26,7 @@ function pickDaily(now: number): Daily {
 export function newGame(now: number): Game {
   const lv: Record<string, number> = {}; for (const it of ITEMS) lv[it.key] = it.startLv;
   return { v: SAVE_VERSION, money: START_MONEY, last: now, park: 1, cafe: false, lv, pending: { park: 0, cafe: 0 }, todoDone: [], collected: 0, visits: {},
-    story: { idx: 0, ep: 0, readyAt: now + 60_000 }, satBonus: 0, daily: pickDaily(now) };
+    story: { idx: 0, ep: 0, readyAt: now + 60_000 }, satBonus: 0, daily: pickDaily(now), nb: { done: [], helps: 0, lost: 0, bonus: false } };
 }
 
 export const item = (k: string) => ITEMS.find(i => i.key === k)!;
@@ -176,3 +177,19 @@ export function deserialize(s: string | null): Game | null {
   if (!s) return null; try { const o = JSON.parse(s); if (o.v !== SAVE_VERSION) return null;
     for (const it of ITEMS) if (o.lv[it.key] === undefined) o.lv[it.key] = it.startLv; return o as Game; } catch { return null; }
 }
+
+// ---- newbie missions
+export function nbDoneNow(g: Game, id: string): boolean {
+  const n = g.nb; if (!n) return false;
+  switch (id) { case 'nb_collect': return g.collected >= 1; case 'nb_help': return n.helps >= 1; case 'nb_cafe': return g.cafe; case 'nb_park2': return g.park >= 2; case 'nb_lost': return n.lost >= 1; }
+  return false;
+}
+export function nbClaim(g: Game, id: string): string | null {
+  const n = g.nb, t = NEWBIE.find(x => x.id === id); if (!n || !t) return 'ไม่พบภารกิจนี้'; if (n.done.includes(id)) return 'รับรางวัลไปแล้ว'; if (!nbDoneNow(g, id)) return 'ยังทำไม่เสร็จ';
+  n.done.push(id); g.money += t.reward; return null;
+}
+export function nbBonus(g: Game): string | null {
+  const n = g.nb; if (!n || n.bonus) return 'รับไปแล้ว'; if (n.done.length < NEWBIE.length) return 'ทำภารกิจให้ครบก่อน';
+  n.bonus = true; g.money += NEWBIE_BONUS; return null;
+}
+export const nbActive = (g: Game) => !!g.nb && !g.nb.bonus;

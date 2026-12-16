@@ -1,5 +1,5 @@
 // Paw Parku v3 — clay park rendered in Blender, dogs and owners roam the whole park
-import { AREAS, CAFE_BUILD, DAILY, DOG_ORDER, DOGS, INNER_R, ITEMS, OFFLINE_CAP_MIN, OUTER_R, PARK_CENTER, PARK_MAX, PARK_UNLOCK, SAVE_KEY, SECTORS, TODOS, ZONES } from './data.js';
+import { NEWBIE, NEWBIE_BONUS, AREAS, CAFE_BUILD, DAILY, DOG_ORDER, DOGS, INNER_R, ITEMS, OFFLINE_CAP_MIN, OUTER_R, PARK_CENTER, PARK_MAX, PARK_UNLOCK, SAVE_KEY, SECTORS, TODOS, ZONES } from './data.js';
 import * as S from './sim.js';
 const AART = {};
 const AG_READY = true, PIT_READY = true; // agility field + ball-pit play still being animated
@@ -46,6 +46,8 @@ async function loadAll() {
 // ---------- state
 const now = () => Date.now();
 let g = S.deserialize(localStorage.getItem(SAVE_KEY)) ?? S.newGame(now());
+if (!g.nb && g.park === 1 && !g.cafe)
+    g.nb = { done: [], helps: 0, lost: 0, bonus: false }; // players still at the very start get the newbie list too
 S.refreshDaily(g, now());
 const awayAdded = S.accrue(g, now());
 function save() { try {
@@ -1735,8 +1737,14 @@ function evTick(t) {
     }
     if (t < nextEv || evs.length >= 2)
         return;
-    nextEv = t + 50000 + rnd() * 70000;
-    const lv = g.my.lv, kinds = Object.keys(EV_LV).filter(k => lv >= EV_LV[k] && !evs.some(e => e.type === k));
+    const learning = S.nbActive(g);
+    nextEv = t + (learning ? 25000 + rnd() * 20000 : 50000 + rnd() * 70000);
+    const lv = g.my.lv;
+    let kinds = Object.keys(EV_LV).filter(k => lv >= EV_LV[k] && !evs.some(e => e.type === k));
+    if (learning && g.nb.lost === 0 && g.nb.helps >= 1 && g.park >= 2 && !evs.some(e => e.type === 'lost'))
+        kinds = ['lost'];
+    else if (learning && g.nb.helps === 0)
+        kinds = kinds.filter(k => k === 'fight' || k === 'sick');
     if (!kinds.length)
         return;
     const ty = kinds[Math.floor(rnd() * kinds.length)];
@@ -1894,6 +1902,11 @@ function evEnd(ev, t, ok, quiet = false) {
     if (quiet || !g.my)
         return;
     const name = DOGS[ev.a]?.name ?? '';
+    if (ok && g.nb) {
+        g.nb.helps++;
+        if (ev.type === 'lost')
+            g.nb.lost++;
+    }
     if (ok) {
         const f = ev.type === 'vip' ? 1 : 1;
         const bonus = evReward(ev.type, f);
@@ -2094,6 +2107,37 @@ function dragEnd() {
     if (o && Math.hypot(d.x - o.x, d.y - o.y) < 1.8)
         evEnd(ev, performance.now(), true);
 }
+// newbie missions: a chip in the top card, a list in its own sheet
+let nbSig = '';
+function nbHud() {
+    const el2 = $('#nb');
+    if (!S.nbActive(g) || !g.my) {
+        if (el2.style.display !== 'none') {
+            el2.style.display = 'none';
+            measureUI();
+        }
+        return;
+    }
+    const done = g.nb.done.length, ready = NEWBIE.some(m => !g.nb.done.includes(m.id) && S.nbDoneNow(g, m.id)) || done === NEWBIE.length;
+    const sig = done + '|' + ready;
+    if (sig === nbSig && el2.style.display !== 'none')
+        return;
+    nbSig = sig;
+    el2.style.display = '';
+    el2.innerHTML = `<span>🎓 ภารกิจมือใหม่ ${done}/${NEWBIE.length}</span>${ready ? '<b>รับรางวัล!</b>' : ''}<em>›</em>`;
+    measureUI();
+}
+const nbText = (m) => m.text.replace('{name}', g.my ? esc(g.my.name) : 'หมาของเรา');
+function newbieSheet() {
+    const n = g.nb;
+    const rows = NEWBIE.map(m => {
+        const got = n.done.includes(m.id), ok = S.nbDoneNow(g, m.id);
+        return `<div class="it ${got ? 'nbdone' : ''}"><div class="ic">${m.icon}</div><div class="t"><b>${nbText(m)}</b>รางวัล ${fmt(m.reward)}</div>${got ? `<button class="btn g" disabled>✓</button>` : ok ? `<button class="btn ok" data-act="nb:${m.id}">รับ</button>` : `<button class="btn g" disabled>ยังไม่เสร็จ</button>`}</div>`;
+    }).join('');
+    const all = n.done.length === NEWBIE.length;
+    return `<h3>ภารกิจมือใหม่</h3><div class="sub">ทำทีละข้อ ได้เงินทุกข้อ ครบแล้วรับโบนัสก้อนใหญ่</div>
+    <div class="nbhero"><div class="big">🎁</div><div style="flex:1"><b>ครบ ${NEWBIE.length} ข้อ รับ ${fmt(NEWBIE_BONUS)}</b><span>ทำไปแล้ว ${n.done.length}/${NEWBIE.length}</span></div>${all ? `<button class="btn ok" data-act="nbbonus">รับโบนัส</button>` : ''}</div>${rows}`;
+}
 function helperHud(t) {
     const el2 = $('#helper');
     if (!g.my) {
@@ -2206,6 +2250,8 @@ function bindAdopt() {
             focusWorld(nd.x, nd.y);
             nd.shine = performance.now() + 2500;
         }
+        nbHud();
+        helperHud(performance.now());
         if (adoptEdit)
             toast(`บันทึกแล้ว · ${name}`);
         else {
@@ -3100,7 +3146,16 @@ const $ = (s) => document.querySelector(s);
 const fmt = (n) => '฿' + Math.floor(n).toLocaleString('en-US');
 const rate = (n) => '฿' + (Math.round(n * 10) / 10).toLocaleString('en-US');
 function el(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; }
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2600); }
+function toast(msg) {
+    const t = $('#toast');
+    const cb = document.querySelector('#hud .cap')?.getBoundingClientRect();
+    if (cb && cb.height)
+        t.style.top = (cb.bottom + 8) + 'px'; // always just under the top card, which grows with the helper and newbie rows
+    t.textContent = msg;
+    t.classList.add('on');
+    clearTimeout(t._h);
+    t._h = setTimeout(() => t.classList.remove('on'), 2600);
+}
 function floatAt(text, X, Y) { const f = el(`<div class="float">${text}</div>`); f.style.left = X + 'px'; f.style.top = (Y - 30) + 'px'; $('#stage').appendChild(f); setTimeout(() => f.remove(), 1200); }
 const THUMB = {};
 function thumb(key, pose = 'stand') {
@@ -3192,6 +3247,7 @@ function placeOverlays() {
 function updateHud(t) {
     $('#money').textContent = fmt(g.money);
     helperHud(t);
+    nbHud();
     $('#rate').textContent = `+${rate(S.totalRate(g))}/นาที`;
     $('#sat').textContent = String(S.satisfaction(g));
     $('#count').textContent = String([...dogs.values()].filter(a => a.mode !== 'leave').length);
@@ -3249,6 +3305,8 @@ function refreshSheet(soft = false) {
         h = zonesSheet();
     else if (sheetKind === 'todo')
         h = todoSheet();
+    else if (sheetKind === 'newbie')
+        h = S.nbActive(g) ? newbieSheet() : todoSheet();
     else if (sheetKind === 'dogs')
         h = dogsSheet();
     else if (sheetKind === 'expand')
@@ -3399,6 +3457,22 @@ function act(a) {
                 const m = META.layers[p.layer];
                 dust(m.wx, m.wy);
             }
+        }
+    }
+    else if (a.startsWith('nb:')) {
+        const id = a.slice(3);
+        err = S.nbClaim(g, id);
+        if (!err) {
+            sfxCoin();
+            toast(`รับรางวัล ${fmt(NEWBIE.find(x => x.id === id).reward)}`);
+        }
+    }
+    else if (a === 'nbbonus') {
+        err = S.nbBonus(g);
+        if (!err) {
+            sfxCoin();
+            toast(`🎉 จบภารกิจมือใหม่! รับ ${fmt(NEWBIE_BONUS)}`);
+            closeSheet();
         }
     }
     else if (a.startsWith('claim:')) {
@@ -3629,6 +3703,7 @@ $('#b-dogs').onclick = () => openSheet('dogs');
 $('#b-todo').onclick = () => openSheet('todo');
 $('#b-deco').onclick = () => { zoneSel = 'park'; openSheet('zone:park'); };
 $('#s-todo').onclick = () => openSheet('todo');
+$('#nb').onclick = (e) => { e.stopPropagation(); openSheet('newbie'); };
 $('#s-story').onclick = () => openStory();
 $('#s-review').onclick = () => openSheet('todo');
 const LAND = () => VW > VH;

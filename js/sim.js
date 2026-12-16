@@ -1,5 +1,5 @@
 // Paw Parku — idle simulation (pure, no DOM). Time is real minutes.
-import { BASE_SAT, CAFE_BUILD, PRICE, DAILY, DAILY_BONUS_MIN, DOGS, DOG_ORDER, ITEMS, OFFLINE_CAP_MIN, PARK_COST, PARK_MAX, SAVE_VERSION, START_MONEY, STORIES, STORY_SAT, TODOS } from './data.js';
+import { NEWBIE, NEWBIE_BONUS, BASE_SAT, CAFE_BUILD, PRICE, DAILY, DAILY_BONUS_MIN, DOGS, DOG_ORDER, ITEMS, OFFLINE_CAP_MIN, PARK_COST, PARK_MAX, SAVE_VERSION, START_MONEY, STORIES, STORY_SAT, TODOS } from './data.js';
 const dayKey = (now) => { const d = new Date(now); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
 function pickDaily(now) {
     const day = dayKey(now);
@@ -21,7 +21,7 @@ export function newGame(now) {
     for (const it of ITEMS)
         lv[it.key] = it.startLv;
     return { v: SAVE_VERSION, money: START_MONEY, last: now, park: 1, cafe: false, lv, pending: { park: 0, cafe: 0 }, todoDone: [], collected: 0, visits: {},
-        story: { idx: 0, ep: 0, readyAt: now + 60000 }, satBonus: 0, daily: pickDaily(now) };
+        story: { idx: 0, ep: 0, readyAt: now + 60000 }, satBonus: 0, daily: pickDaily(now), nb: { done: [], helps: 0, lost: 0, bonus: false } };
 }
 export const item = (k) => ITEMS.find(i => i.key === k);
 export function itemIncome(it, L) { return L <= 0 ? 0 : it.base + it.per * (L - 1); }
@@ -268,3 +268,40 @@ export function deserialize(s) {
         return null;
     }
 }
+// ---- newbie missions
+export function nbDoneNow(g, id) {
+    const n = g.nb;
+    if (!n)
+        return false;
+    switch (id) {
+        case 'nb_collect': return g.collected >= 1;
+        case 'nb_help': return n.helps >= 1;
+        case 'nb_cafe': return g.cafe;
+        case 'nb_park2': return g.park >= 2;
+        case 'nb_lost': return n.lost >= 1;
+    }
+    return false;
+}
+export function nbClaim(g, id) {
+    const n = g.nb, t = NEWBIE.find(x => x.id === id);
+    if (!n || !t)
+        return 'ไม่พบภารกิจนี้';
+    if (n.done.includes(id))
+        return 'รับรางวัลไปแล้ว';
+    if (!nbDoneNow(g, id))
+        return 'ยังทำไม่เสร็จ';
+    n.done.push(id);
+    g.money += t.reward;
+    return null;
+}
+export function nbBonus(g) {
+    const n = g.nb;
+    if (!n || n.bonus)
+        return 'รับไปแล้ว';
+    if (n.done.length < NEWBIE.length)
+        return 'ทำภารกิจให้ครบก่อน';
+    n.bonus = true;
+    g.money += NEWBIE_BONUS;
+    return null;
+}
+export const nbActive = (g) => !!g.nb && !g.nb.bonus;

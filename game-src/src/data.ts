@@ -142,6 +142,17 @@ export const TODOS: TodoDef[] = [
   { id: 'park8', text: 'ขยายสนามครบ Lv.8', reward: 20000, icon: '🎉' },
 ];
 
+// ---- newbie missions: the first ten minutes, one list, a big bonus at the end
+export interface NewbieDef { id: string; text: string; reward: number; icon: string }
+export const NEWBIE: NewbieDef[] = [
+  { id: 'nb_collect', text: 'แตะเหรียญเหนือสนามเพื่อเก็บเงิน', reward: 200, icon: '🪙' },
+  { id: 'nb_help', text: 'แตะงานด่วน ให้ {name} ไปช่วย', reward: 400, icon: '🐶' },
+  { id: 'nb_cafe', text: 'สร้างคาเฟ่เจ้าของ', reward: 500, icon: '☕' },
+  { id: 'nb_park2', text: 'ขยายสนามเป็น Lv.2', reward: 500, icon: '🌳' },
+  { id: 'nb_lost', text: 'ลากหมาหลงทางกลับไปหาเจ้าของ', reward: 500, icon: '🧭' },
+];
+export const NEWBIE_BONUS = 2000;
+
 // ---- daily missions: three a day, reward = minutes of the current income
 export interface DailyDef { id: string; text: string; goal: number; mins: number; icon: string }
 export const DAILY: DailyDef[] = [
