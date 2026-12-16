@@ -108,7 +108,7 @@ const SEATS: Seat[] = [
 // ---------- agents
 let rs = 7; const rnd = () => (rs = rs * 16807 % 2147483647) / 2147483647;
 type DogPose = 'stand' | 'walkA' | 'walkB' | 'run' | 'sniff' | 'sleep';
-interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number]; wp?: [number, number][]; pass?: string; act?: 'swim' | 'mud' | 'bath'; ph?: number; actUntil?: number; dirty?: boolean; hidden?: boolean; shine?: number }
+interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number]; toy?: boolean; wp?: [number, number][]; pass?: string; act?: 'swim' | 'mud' | 'bath'; ph?: number; actUntil?: number; dirty?: boolean; hidden?: boolean; shine?: number }
 interface Owner { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'stand' | 'sit' | 'leave'; act: 'follow' | 'sit' | 'play' | 'cafe' | 'leave' | 'wade' | 'cheer' | 'watch'; until: number; flip: boolean; phase: number; seat: Seat | null; wp?: [number, number][]; pass?: string; sipAt?: number }
 const dogs = new Map<DogKey, Dog>(); const owners = new Map<DogKey, Owner>();
 const GATE: [number, number] = [0, -16.9];
@@ -172,12 +172,23 @@ function stepTo(p: Mover, speed: number, dt: number) {
   if (Math.abs(dx) > .02) p.flip = dx < 0; return false;
 }
 // pool and mud pit footprints on the ground (world metres). Estimated from the renders; to be measured in Blender.
-const POOL = { x: 9.21, y: -7.74, rx: 2.2, ry: 1.45 }, MUD = { x: -8.89, y: -8.65, rx: 1.9, ry: 1.3 };
+// measured in Blender: pool water 4.1 x 2.9 m turned -132°, surface 0.48; mud 4.4 x 3.6 m turned 136°, surface 0.33; bench seat 0.71
+const POOL = { x: 9.21, y: -7.74, rx: 1.95, ry: 1.35, rot: -132 * Math.PI / 180, rect: true }, MUD = { x: -8.89, y: -8.65, rx: 2.0, ry: 1.55, rot: 136 * Math.PI / 180, rect: false };
+const WATER_Z = .48, POOL_FLOOR_Z = .2, MUD_Z = .33;
 type Ell = typeof POOL;
-const inEll = (e: Ell, x: number, y: number, k = 1) => ((x - e.x) / (e.rx * k)) ** 2 + ((y - e.y) / (e.ry * k)) ** 2 <= 1;
-const ellPt = (e: Ell, k: number, a = rnd() * 6.283): [number, number] => [e.x + Math.cos(a) * e.rx * k, e.y + Math.sin(a) * e.ry * k];
+const toLocal = (e: Ell, x: number, y: number) => { const c = Math.cos(-e.rot), s_ = Math.sin(-e.rot), dx = x - e.x, dy = y - e.y; return [dx * c - dy * s_, dx * s_ + dy * c]; };
+const toWorld = (e: Ell, lx: number, ly: number): [number, number] => { const c = Math.cos(e.rot), s_ = Math.sin(e.rot); return [e.x + lx * c - ly * s_, e.y + lx * s_ + ly * c]; };
+const inEll = (e: Ell, x: number, y: number, k = 1) => { const [lx, ly] = toLocal(e, x, y); return e.rect ? Math.abs(lx) <= e.rx * k && Math.abs(ly) <= e.ry * k : (lx / (e.rx * k)) ** 2 + (ly / (e.ry * k)) ** 2 <= 1; };
+// a point on the outline scaled by k (k<1 inside, k>1 outside); for the pool rectangle the outline is the rectangle
+const ellPt = (e: Ell, k: number, a = rnd() * 6.283): [number, number] => {
+  let lx = Math.cos(a), ly = Math.sin(a);
+  if (e.rect) { const m = Math.max(Math.abs(lx) / 1, Math.abs(ly) / 1); lx /= m; ly /= m; }
+  if (k < 1) { const r = Math.sqrt(rnd()); lx *= r; ly *= r; }
+  return toWorld(e, lx * e.rx * k, ly * e.ry * k);
+};
 function edgeNear(e: Ell, x: number, y: number, k = 1.25): [number, number] {
-  for (let i = 0; i < 12; i++) { const a = Math.atan2((y - e.y) / e.ry, (x - e.x) / e.rx) + (i % 2 ? 1 : -1) * Math.floor((i + 1) / 2) * .5; const pt = ellPt(e, k, a); if (walkable(pt[0], pt[1])) return pt; }
+  const [lx, ly] = toLocal(e, x, y);
+  for (let i = 0; i < 12; i++) { const a = Math.atan2(ly / e.ry, lx / e.rx) + (i % 2 ? 1 : -1) * Math.floor((i + 1) / 2) * .5; const pt = ellPt(e, k, a); if (walkable(pt[0], pt[1])) return pt; }
   return ellPt(e, k, -Math.PI / 2);
 }
 function bathDoor(): [number, number] { const m = META.layers.bath; const dx = PARK_CENTER.x - m.wx, dy = PARK_CENTER.y - m.wy, l = Math.hypot(dx, dy); return [m.wx + dx / l * 2.9, m.wy + dy / l * 2.9]; }
@@ -215,8 +226,8 @@ function moveAll(dt: number, t: number) {
     const arrived = step(d, d.mode === 'run' ? 3.6 : d.mode === 'leave' ? 2.2 : 1.4, dt);
     if (!arrived) { d.pose = d.mode === 'run' ? 'run' : (Math.floor(d.phase) % 2 ? 'walkB' : 'walkA'); continue; }
     if (d.mode === 'leave') { dogs.delete(d.k); continue; }
-    if (d.around && d.loops > 0) { d.loops--; const [cx, cy] = d.around; const a = rnd() * 6.283; const x = cx + Math.cos(a) * 1.6, y = cy + Math.sin(a) * 1.2; if (free(x, y)) goTo(d, x, y); continue; }
-    d.around = undefined;
+    if (d.around && d.loops > 0) { d.loops--; if (DOGS[d.k].likeItem === 'toys' || DOGS[d.k].style === 'ball') { d.pose = 'sniff'; d.toy = true; d.wait = 1.6 + rnd(); } const [cx, cy] = d.around; const a = rnd() * 6.283; const x = cx + Math.cos(a) * 1.6, y = cy + Math.sin(a) * 1.2; if (free(x, y)) goTo(d, x, y); continue; }
+    d.around = undefined; d.toy = false;
     const st = DOGS[d.k].style, r = rnd();
     if (st === 'quiet' && r < .6) { d.pose = 'sleep'; d.wait = 7 + rnd() * 7; }
     else if (st === 'edge' && r < .7) { d.pose = 'sniff'; d.wait = 2 + rnd() * 2; }
@@ -290,11 +301,14 @@ function muddyFrame(key: string, i: number) {
   for (let n = 0; n < 44; n++) { x.globalAlpha = .55 + R() * .35; x.beginPath(); x.ellipse(R() * m.fw, top + R() * (m.ay - top), 4 + R() * 9, 3 + R() * 7, R() * 3, 0, 6.283); x.fill(); }
   return (MUDDY[id] = c);
 }
-interface CharFx { cut?: number; mud?: boolean; noShadow?: boolean }
+interface CharFx { cut?: number; mud?: boolean; noShadow?: boolean; z?: number; cutZ?: number }
+// first frame name the sheet has, so characters without the new poses fall back to the old ones
+function frameOf(key: string, ...names: string[]) { const f = META.chars[key]?.frames ?? []; return names.find(n => f.includes(n)) ?? names[names.length - 1]; }
 function drawChar(key: string, pose: string, x: number, y: number, flip: boolean, lift = 0, fx: CharFx = {}) {
   const m = META.chars[key], im = IMG['S_' + key]; if (!m || !im?.width) return null;
   const i = Math.max(0, m.frames.indexOf(pose)); const k = cam.s * .5;    // sprites are 144 px/m, the base 72 px/m
-  const [X, Y] = W2S(x, y); const w = m.fw * k, h = m.fh * k; if (X + w < 0 || X - w > VW || Y + h < 0 || Y - h > VH) return null;
+  const [X, Y] = W2S(x, y, fx.z ?? GROUND); const w = m.fw * k, h = m.fh * k; if (X + w < 0 || X - w > VW || Y + h < 0 || Y - h > VH) return null;
+  if (fx.cutZ !== undefined) fx.cut = (Y - W2S(x, y, fx.cutZ)[1]) / (m.ay * k);
   if (!fx.noShadow && !fx.cut) { ctx.save(); ctx.globalAlpha = .22; ctx.fillStyle = '#23361f'; ctx.beginPath(); ctx.ellipse(X, Y, w * .32, w * .1, 0, 0, 6.283); ctx.fill(); ctx.restore(); }
   ctx.save(); ctx.translate(X, Y - lift);
   if (fx.cut) { const cy = -m.ay * k * fx.cut; ctx.beginPath(); ctx.rect(-w * 2, -h * 3, w * 4, h * 3 + cy); ctx.clip(); }
@@ -385,14 +399,25 @@ function draw(t: number) {
   charRects = [];
   for (const p of P) if (!p.flat) { const m = META.layers[p.layer]; const can = isCanopy(p.layer); items.push({ y: can ? m.wy - .6 : m.wy, f: () => { drawLayer(p.layer, 'L_', can && hidesSomeone(p.layer) ? .45 : 1); const [X, Y] = SC(m.x, m.y); hits.push({ kind: p.key === 'cafe' ? 'zone' : 'item', id: p.key === 'cafe' ? 'cafe' : p.key, x: X, y: Y, w: m.w * cam.s, h: m.h * cam.s }); } }); }
   for (const d of dogs.values()) if (!d.hidden) items.push({ y: d.y, f: () => { const lift = d.pose === 'run' ? Math.abs(Math.sin(d.phase)) * 6 * cam.s : 0;
-    const swim = d.act === 'swim' && inEll(POOL, d.x, d.y, .97);
-    const r = drawChar(d.k, d.pose, d.x, d.y, d.flip, lift, { cut: swim ? .36 : 0, mud: !!d.dirty });
+    const swim = d.act === 'swim' && inEll(POOL, d.x, d.y, .98); const inMud = d.act === 'mud' && d.ph === 1 && inEll(MUD, d.x, d.y, 1);
+    const two = Math.floor(t / 380) % 2;
+    let pose: string = d.pose, fx: CharFx = { mud: !!d.dirty };
+    if (swim) { pose = frameOf(d.k, two ? 'swimB' : 'swimA', d.pose); const hM = META.chars[d.k].ay / 144; fx = { ...fx, z: WATER_Z - hM * .42, cutZ: WATER_Z }; }
+    else if (inMud) { pose = frameOf(d.k, Math.floor(t / 520) % 2 ? 'rollB' : 'rollA', d.pose); fx = { ...fx, z: MUD_Z }; }
+    else if (d.pose === 'sniff' && d.toy) pose = frameOf(d.k, two ? 'toyB' : 'toyA', 'sniff');
+    const r = drawChar(d.k, pose, d.x, d.y, d.flip, lift, fx);
     if (r && d.shine && t < d.shine) sparkle(r, t); if (r) { hits.push({ kind: 'dog', id: d.k, ...r }); charRects.push({ ...r, wy: d.y }); } } });
   for (const o of owners.values()) items.push({ y: o.mode === 'sit' ? o.y - .05 : o.y - .01, f: () => { const pose = o.mode === 'sit' ? 'sit' : o.mode === 'run' ? 'run' : o.mode === 'walk' ? (Math.floor(o.phase) % 2 ? 'walkB' : 'walkA') : 'stand';
-    const wading = o.act === 'wade' && inEll(POOL, o.x, o.y, .97); const cheer = o.act === 'cheer' && o.mode === 'stand';
-    const r = drawChar('own_' + o.k, pose, o.x, o.y, o.flip, cheer ? Math.abs(Math.sin(t / 160)) * 5 * cam.s : 0, { cut: wading ? .22 : 0 });
-    if (r && cheer) emojiAt('👏', r, t, 0);
-    if (r && o.act === 'cafe' && o.sipAt && o.mode === 'stand') emojiAt('☕', r, t, 1); if (r) { hits.push({ kind: 'owner', id: o.k, ...r }); charRects.push({ ...r, wy: o.y }); } } });
+    const wading = o.act === 'wade' && inEll(POOL, o.x, o.y, .98); const cheer = o.act === 'cheer' && o.mode === 'stand';
+    const sip = o.act === 'cafe' && !!o.sipAt && o.mode === 'stand'; const ok = 'own_' + o.k;
+    let p2: string = pose;
+    if (cheer) p2 = frameOf(ok, Math.floor(t / 300) % 2 ? 'cheerB' : 'cheerA', 'stand');
+    else if (wading && o.mode === 'stand') p2 = frameOf(ok, 'wade', 'stand');
+    else if (sip) p2 = frameOf(ok, (t - (o.sipAt ?? 0)) % 4200 < 1500 ? 'sipA' : 'sipB', 'stand');
+    const real = META.chars[ok]?.frames.includes(p2) && p2 !== 'stand';
+    const r = drawChar(ok, p2, o.x, o.y, o.flip, cheer && !real ? Math.abs(Math.sin(t / 160)) * 5 * cam.s : 0, wading ? { z: POOL_FLOOR_Z, cutZ: WATER_Z } : {});
+    if (r && cheer && !real) emojiAt('👏', r, t, 0);
+    if (r && sip && !real) emojiAt('☕', r, t, 1); if (r) { hits.push({ kind: 'owner', id: o.k, ...r }); charRects.push({ ...r, wy: o.y }); } } });
   items.sort((a, b) => b.y - a.y).forEach(i => i.f());
   if (g.lv.lights) lights(t);
   if (g.cafe) steam(t);
