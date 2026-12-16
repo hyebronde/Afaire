@@ -2400,6 +2400,39 @@ function placeBox(cx, cy, w, h) {
     }
     return null;
 }
+// ---------- cinematic light, painted into the canvas itself. It used to be CSS layers with backdrop blur on top of the canvas,
+// and iPhone composited those a frame late while panning/zooming, so the picture looked doubled and shifted
+function ellipseGrad(cx, cy, rx, ry, stops, op) {
+    ctx.save();
+    ctx.globalCompositeOperation = op;
+    ctx.translate(cx, cy);
+    ctx.scale(1, ry / rx);
+    const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    for (const [o, c] of stops)
+        gr.addColorStop(o, c);
+    ctx.fillStyle = gr;
+    ctx.fillRect(-cx, -cy * rx / ry, VW, VH * rx / ry);
+    ctx.restore();
+}
+function drawFx() {
+    if (document.body.classList.contains('fx-off'))
+        return;
+    ctx.save();
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const hz = ctx.createLinearGradient(0, 0, 0, VH);
+    hz.addColorStop(0, 'rgba(255,228,186,.32)');
+    hz.addColorStop(.22, 'rgba(255,224,178,.144)');
+    hz.addColorStop(.5, 'rgba(255,220,170,0)');
+    ctx.fillStyle = hz;
+    ctx.fillRect(0, 0, VW, VH);
+    ellipseGrad(VW * .1, -VH * .1, VW * 1.1 * 1.25, VH * .8 * 1.25, [[0, 'rgba(255,214,140,.5)'], [.4, 'rgba(255,180,100,.175)'], [.72, 'rgba(255,160,90,0)']], 'screen');
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = 'rgba(255,150,70,.16)';
+    ctx.fillRect(0, 0, VW, VH);
+    ctx.restore();
+    ellipseGrad(VW * .5, VH * .55, VW * 1.3 * .75, VH * 1.0 * .75, [[.55, 'rgba(70,40,15,0)'], [1, 'rgba(70,40,15,.24)']], 'multiply');
+    ctx.restore();
+}
 function drawAreas() {
     for (const a of AREAS) {
         const locked = g.park < a.lv;
