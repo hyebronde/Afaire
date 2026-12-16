@@ -2,8 +2,9 @@
 import { AREAS, CAFE_BUILD, DAILY, DOG_ORDER, DOGS, INNER_R, ITEMS, OFFLINE_CAP_MIN, OUTER_R, PARK_CENTER, PARK_MAX, PARK_UNLOCK, SAVE_KEY, SECTORS, TODOS, ZONES } from './data.js';
 import * as S from './sim.js';
 const AART = {};
-const BUILT = ['cafe', 'race', 'water']; // areas whose contents have been modelled
-const XMAS_AREAS = ['cafe']; // areas with a Christmas version, shown all of December
+const AG_READY = false, PIT_READY = false; // agility field + ball-pit play still being animated
+const BUILT = ['cafe', 'race', 'water', 'festival', ...(AG_READY ? ['agility'] : [])]; // areas whose contents have been modelled
+const XMAS_AREAS = ['cafe', 'festival']; // areas with a Christmas version, shown all of December
 const XMAS = (() => { const q = new URLSearchParams(location.search).get('xmas'); return q === null ? new Date().getMonth() === 11 : q === '1'; })();
 const artFile = (k) => `g3/A_${k}${XMAS && XMAS_AREAS.includes(k) ? '_xmas' : ''}`;
 let KING = null;
@@ -152,6 +153,8 @@ function buildNav() {
                 feet.push(['area_' + a.key, f]);
     if (seaOpen() && AART.water)
         feet.push(['sea', [SEA.x, SEA.y, SEA.rx + .3, SEA.ry + .3, 0]]);
+    if (pitOpen())
+        feet.push(['pit', [PIT.x, PIT.y, 1.75, 1.75, 0]]);
     for (const [layer, f] of feet) {
         const id = navLayers.push(layer) - 1;
         const [fx, fy, hx, hy, deg] = f;
@@ -444,6 +447,21 @@ function planDog(d) {
     const open = AREAS.filter(a => g.park >= a.lv);
     if (open.length && rnd() < .25) {
         const a = open[Math.floor(rnd() * open.length)];
+        if (a.key === 'agility' && AART.agility) {
+            const sp = AG_SPOTS[Math.floor(rnd() * AG_SPOTS.length)];
+            goTo(d, sp[0] + (rnd() - .5) * 2, sp[1] - 1.4);
+            d.mode = 'run';
+            d.around = sp;
+            d.loops = 2 + Math.floor(rnd() * 3);
+            return;
+        }
+        if (a.key === 'festival' && pitOpen() && !d.dirty && rnd() < .5 && inPit() < PIT_MAX) {
+            d.act = 'pit';
+            d.ph = 0;
+            goTo(d, ...edgeNear(PIT, d.x, d.y, 1.45));
+            d.mode = 'walk';
+            return;
+        }
         if (a.key === 'water' && AART.water && !d.dirty && rnd() < .6) {
             if (!boatBy && rnd() < .3) {
                 boatBy = d.k;
@@ -664,6 +682,12 @@ function seaPt(k) { for (let i = 0; i < 20; i++) {
     if (FLOATS.every(f => Math.hypot(p[0] - f[0], p[1] - f[1]) > f[2]))
         return p;
 } return [SEA.x - 2, SEA.y + 1]; }
+// festival ball pit (pp_festival: radius 1.75 m at (6.0,35.0), balls up to ~0.6 m): up to 3 dogs roll in it
+const PIT = { x: 6.0, y: 35.0, rx: 1.45, ry: 1.45, rot: 0, rect: false }, PIT_TOP = .62, PIT_MAX = 3;
+const pitOpen = () => PIT_READY && g.park >= (AREAS.find(a => a.key === 'festival')?.lv ?? 99) && !!AART.festival;
+const inPit = () => [...dogs.values()].filter(d => d.act === 'pit').length;
+// agility: course pieces dogs run round (pp_agility)
+const AG_SPOTS = [[-36.4, 22.6], [-33.2, 24.6], [-29.4, 25.6], [-26.4, 24.6], [-27.0, 22.2], [-29.8, 19.8], [-35.2, 18.9], [-32.4, 19.0], [-37.2, 20.4], [-39.0, 22.2]];
 const seaOpen = () => g.park >= (AREAS.find(a => a.key === 'water')?.lv ?? 99) && BUILT.includes('water');
 const toLocal = (e, x, y) => { const c = Math.cos(-e.rot), s_ = Math.sin(-e.rot), dx = x - e.x, dy = y - e.y; return [dx * c - dy * s_, dx * s_ + dy * c]; };
 const toWorld = (e, lx, ly) => { const c = Math.cos(e.rot), s_ = Math.sin(e.rot); return [e.x + lx * c - ly * s_, e.y + lx * s_ + ly * c]; };
@@ -759,12 +783,12 @@ function actDog(d, t, dt) {
             return;
         }
     }
-    if (d.act === 'swim' || d.act === 'mud' || d.act === 'sea') {
-        const E = d.act === 'swim' ? POOL : d.act === 'sea' ? SEA : MUD;
+    if (d.act === 'swim' || d.act === 'mud' || d.act === 'sea' || d.act === 'pit') {
+        const E = d.act === 'swim' ? POOL : d.act === 'sea' ? SEA : d.act === 'pit' ? PIT : MUD;
         if (d.ph === 0) {
             if (step(d, 1.5, dt)) {
                 d.ph = 1;
-                d.pass = d.act === 'swim' ? 'pool' : d.act === 'sea' ? 'sea' : 'mud';
+                d.pass = d.act === 'swim' ? 'pool' : d.act === 'sea' ? 'sea' : d.act === 'pit' ? 'pit' : 'mud';
                 goTo(d, ...(E === SEA ? seaPt(.8) : ellPt(E, .55)));
                 d.actUntil = t + (d.act === 'mud' ? 6000 + rnd() * 4000 : 9000 + rnd() * 6000);
             }
@@ -780,7 +804,16 @@ function actDog(d, t, dt) {
                     d.dirty = true;
                 return;
             }
-            if (d.act !== 'mud') {
+            if (d.act === 'pit') {
+                if (step(d, .5, dt)) {
+                    d.wait = 0;
+                    goTo(d, ...ellPt(PIT, .6));
+                }
+                d.pose = Math.floor(t / 520) % 2 ? 'sniff' : 'walkA';
+                if (rnd() < dt * .5)
+                    d.flip = !d.flip;
+            }
+            else if (d.act !== 'mud') {
                 if (step(d, .7, dt))
                     goTo(d, ...(E === SEA ? seaPt(.8) : ellPt(E, .6)));
                 d.pose = walkPose();
@@ -1004,7 +1037,7 @@ function moveAll(dt, t) {
                     goTo(o, d.x, d.y);
             }
         }
-        const dAct = d?.act === 'swim' && d.ph === 1 ? 'swim' : d?.act === 'mud' && d.ph === 1 ? 'mud' : (d?.act === 'sea' || d?.act === 'boat') && (d.ph === 1 || d.ph === 3) ? 'sea' : null;
+        const dAct = d?.act === 'swim' && d.ph === 1 ? 'swim' : d?.act === 'mud' && d.ph === 1 ? 'mud' : (d?.act === 'sea' || d?.act === 'boat') && (d.ph === 1 || d.ph === 3) ? 'sea' : d?.act === 'pit' && d.ph === 1 ? 'pit' : null;
         if (dAct && (o.act === 'follow' || o.act === 'play')) {
             if (dAct === 'swim') {
                 if (rnd() < .5) {
@@ -1016,6 +1049,10 @@ function moveAll(dt, t) {
                     o.act = 'watch';
                     goTo(o, ...edgeNear(POOL, o.x, o.y, 1.7));
                 }
+            }
+            else if (dAct === 'pit') {
+                o.act = 'watch';
+                goTo(o, ...edgeNear(PIT, d.x, d.y + 1, 1.55 + rnd() * .3));
             }
             else if (dAct === 'sea') {
                 o.act = 'watch';
@@ -1422,8 +1459,13 @@ function drawMyDog(t) {
         let Y = r.y + r.h * .12 - th - 2;
         const tb = () => ({ x: X - tw / 2, y: Y, w: tw, h: th });
         const coins = ['#coin-park', '#coin-cafe'].map(q => $(q)).filter(e => e.style.display !== 'none').map(e => { const q = e.getBoundingClientRect(); return { x: q.left, y: q.top, w: q.width, h: q.height }; });
-        if (coins.some(c => hitBox(c, tb(), 2)))
-            Y = r.y + r.h + 2; // a coin bubble sits over the tag: show it under the paws instead
+        const ui = ['#hud .cap', '.side', '#b-sound', '#b-home', '#bar', '#zbar'].map(q => document.querySelector(q)).filter(e => e && getComputedStyle(e).display !== 'none').map(e => { const q = e.getBoundingClientRect(); return { x: q.left, y: q.top, w: q.width, h: q.height }; });
+        const blocked = () => coins.some(c => hitBox(c, tb(), 2)) || ui.some(c => hitBox(c, tb(), 2)) || X - tw / 2 < 2 || X + tw / 2 > VW - 2;
+        if (blocked()) {
+            Y = r.y + r.h + 2;
+            if (blocked())
+                return;
+        } // a bubble or a button sits over the tag: try under the paws, else skip it this frame
         ctx.fillStyle = '#7B6CF6';
         ctx.beginPath();
         ctx.roundRect(X - tw / 2, Y, tw, th, th / 2);
@@ -2599,6 +2641,17 @@ function drawLockShade() {
             x.lineWidth = 1;
             x.stroke();
         }
+        // keep the paths clear: the gate path into the park and the paths out to the areas stay bright through a locked slice
+        x.globalCompositeOperation = 'destination-out';
+        x.lineCap = 'round';
+        x.lineJoin = 'round';
+        x.setLineDash([]);
+        x.strokeStyle = '#000';
+        const pxm = Math.hypot(...(() => { const a = toC(0, 0), b2 = toC(1, 0); return [b2[0] - a[0], b2[1] - a[1]]; })());
+        const line = (pts, w) => { x.lineWidth = w * pxm; x.beginPath(); pts.forEach((p, i) => { const [X, Y] = toC(p[0], p[1]); i ? x.lineTo(X, Y) : x.moveTo(X, Y); }); x.stroke(); };
+        line([[0, -20], [0, PARK_CENTER.y - INNER_R + .3]], 2.3);
+        for (const pts of Object.values(KING?.paths ?? {}))
+            line(pts.slice(0, 6), (KING?.pathW ?? 2.2) * .95);
         x.globalCompositeOperation = 'destination-in';
         x.drawImage(mk, 0, 0);
         x.globalCompositeOperation = 'source-over';
@@ -2626,17 +2679,17 @@ function draw(t) {
                     continue;
                 ctx.drawImage(im, X, Y, w + .5, h + .5);
             }
+    const base = IMG.base;
+    if (base?.width) {
+        const [X, Y] = SC(0, 0);
+        ctx.drawImage(base, X, Y, 2736 * cam.s, 3816 * cam.s);
+    }
     for (const a of AREAS) {
         const art = AART[a.key], im = IMG['A_' + a.key];
         if (!art || !im?.width || g.park < a.lv)
             continue;
         const [X, Y] = SC(KOFF[0] + art.patch[0] * KSC, KOFF[1] + art.patch[1] * KSC);
         ctx.drawImage(im, X, Y, im.width * KSC * cam.s, im.height * KSC * cam.s);
-    }
-    const base = IMG.base;
-    if (base?.width) {
-        const [X, Y] = SC(0, 0);
-        ctx.drawImage(base, X, Y, 2736 * cam.s, 3816 * cam.s);
     }
     drawAreas();
     // locked slices: shaded with a dashed fence and the level that opens them
@@ -2757,6 +2810,11 @@ function draw(t) {
                         pose = frameOf(d.k, two ? 'swimB' : 'swimA', d.pose);
                         const hM = META.chars[d.k].ay / 144;
                         fx = { ...fx, z: SEA_Z - hM * .42, cutZ: SEA_Z };
+                    }
+                    else if (d.act === 'pit' && inEll(PIT, d.x, d.y, 1.05)) {
+                        pose = frameOf(d.k, Math.floor(t / 420) % 2 ? 'swimA' : 'swimB', d.pose);
+                        const hM = META.chars[d.k].ay / 144;
+                        fx = { ...fx, z: PIT_TOP - hM * .38, cutZ: PIT_TOP };
                     }
                     else if (d.act === 'boat' && d.ph === 3) {
                         pose = 'sleep';
@@ -3578,7 +3636,42 @@ window.__game = { frameURL, hitsNow: () => hits, w2s: (x, y) => W2S(x, y), evTic
             o.wp = [];
         }
         i++;
-    } return i; }, get boatBy() { return boatBy; }, get audio() { return Object.keys(bufs); } };
+    } return i; }, get boatBy() { return boatBy; }, pit: (n) => { let i = 0; for (const d of dogs.values()) {
+        if (i >= n || d.ev)
+            continue;
+        d.x = 3 + i;
+        d.y = 32.5;
+        d.wp = [];
+        d.act = 'pit';
+        d.ph = 0;
+        goTo(d, ...edgeNear(PIT, d.x, d.y, 1.45));
+        d.mode = 'walk';
+        const o = owners.get(d.k);
+        if (o) {
+            o.x = d.x + .6;
+            o.y = d.y - .5;
+            o.wp = [];
+        }
+        i++;
+    } return i; }, agil: (n) => { let i = 0; for (const d of dogs.values()) {
+        if (i >= n || d.ev)
+            continue;
+        const sp = AG_SPOTS[i % AG_SPOTS.length];
+        d.x = sp[0];
+        d.y = sp[1] - 1.5;
+        d.wp = [];
+        d.around = sp;
+        d.loops = 5;
+        d.mode = 'run';
+        goTo(d, sp[0] + 1, sp[1] - 1.5);
+        const o = owners.get(d.k);
+        if (o) {
+            o.x = d.x + .8;
+            o.y = d.y - .6;
+            o.wp = [];
+        }
+        i++;
+    } return i; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator)
     navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => { });
 // ---------- sound: only a soft coin, nature ambience, and an occasional quiet bark (all from files)

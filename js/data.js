@@ -38,7 +38,7 @@ export const AREAS = [
     { key: 'cafe', name: 'ลานคาเฟ่', c: [31, 22], h: [9, 7], lv: 4 },
     { key: 'race', name: 'ลู่วิ่งแข่ง', c: [38, -8], h: [15, 10], lv: 6 },
     { key: 'water', name: 'ชายหาด', c: [-36, -6], h: [11, 8], lv: 8 },
-    { key: 'agility', name: 'ลานฝึก agility', c: [-32, 24], h: [10, 7], lv: 10 },
+    { key: 'agility', name: 'สนามแข่งอจิลิตี้', c: [-32, 24], h: [10, 7], lv: 10 },
     { key: 'festival', name: 'ลานเทศกาล', c: [0, 37], h: [12, 7], lv: 12 },
 ];
 // income (฿/min) at level L = base + per*(L-1) when L ≥ 1; cost to reach level L+1 = cost0 * 1.7^L
