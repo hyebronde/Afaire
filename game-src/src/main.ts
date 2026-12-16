@@ -54,22 +54,89 @@ function walkable(x: number, y: number) {
   return sectorAt(x, y).lv <= g.park;
 }
 
-function segOk(ax: number, ay: number, bx: number, by: number) {
-  const n = Math.ceil(Math.hypot(bx - ax, by - ay) / .25);
-  for (let i = 1; i <= n; i++) { const t = i / n; if (!walkable(ax + (bx - ax) * t, ay + (by - ay) * t)) return false; }
+type Mover = { x: number; y: number; tx: number; ty: number; flip: boolean; wp?: [number, number][]; pass?: string; prog?: [number, number, number] };
+// ground footprints measured in Blender: [centre x, centre y, half length, half width, turn°] per object of a layer
+const FOOT: Record<string, number[][]> = {
+  water: [[0.26, -1.2, .87, .6, 0]], quiet: [[0, 4.3, 1.66, .85, 0]], cafe: [[10.13, 9.06, 1.95, 1.82, -50]], bath: [[-10.13, 9.06, 2, 1.83, 50]],
+  sitter: [[0, 12.66, 2.2, 2.1, 0]], clean: [[12.3, .6, 1.64, 1.5, -90]], hurdle1: [[10.06, 4.68, .77, .25, 22]], hurdle2: [[-2.7, -3.4, .77, .25, 35]],
+  aframe: [[10.47, -2.77, 1.21, .44, -18]], tunnel: [[-10.35, 4.31, 1.65, .72, 161]], weave: [[0, -4.6, 1.3, .25, 0]], tire: [[-3.62, 10.4, .82, .3, 110]],
+  mud: [[-8.97, -8.58, 2.55, 1.82, 136]], pool: [[9.21, -7.74, 2.6, 2, -132]],
+  seatL_b: [[-3.54, .56, .83, .29, 90]], seatL_s: [[-4.4, .56, .3, .3, 0]], seatR_b: [[3.54, .56, .83, .29, -90]], seatR_s: [[4.4, .56, .3, .3, 0]],
+  entry0_b: [[-2.64, -10.2, .83, .29, 90]], entry0_s: [[-3.5, -10.2, .3, .3, 0]], entry1_b: [[2.64, -10.2, .83, .29, -90]], entry1_s: [[3.5, -10.2, .3, .3, 0]],
+  entry2_b: [[-2.64, -13.6, .83, .29, 90]], entry2_s: [[-3.5, -13.6, .3, .3, 0]], entry3_b: [[2.64, -13.6, .83, .29, -90]], entry3_s: [[3.5, -13.6, .3, .3, 0]],
+};
+const NAV = { x0: -17.6, y0: -17.8, cs: .25, nx: 141, ny: 143 };
+let navCell = new Int16Array(NAV.nx * NAV.ny);       // 0 open · -1 locked / off the park · n>0 blocked by layer n
+let navLayers: string[] = [''], navSig = '';
+const cellOf = (x: number, y: number) => { const i = Math.floor((x - NAV.x0) / NAV.cs), j = Math.floor((y - NAV.y0) / NAV.cs); return i < 0 || j < 0 || i >= NAV.nx || j >= NAV.ny ? -1 : j * NAV.nx + i; };
+const cellXY = (c: number): [number, number] => [NAV.x0 + (c % NAV.nx + .5) * NAV.cs, NAV.y0 + (Math.floor(c / NAV.nx) + .5) * NAV.cs];
+function buildNav() {
+  const P = placed(); const sig = g.park + '|' + P.map(p => p.layer).join(',');
+  const cm = META.layers.cart; if (cm) FOOT.cart = [[cm.wx, cm.wy, .95, .65, -50]];
+  if (sig === navSig) return; navSig = sig;
+  navCell = new Int16Array(NAV.nx * NAV.ny); navLayers = [''];
+  for (let c = 0; c < navCell.length; c++) { const [x, y] = cellXY(c); if (!walkable(x, y)) navCell[c] = -1; }
+  const PAD = .22;                                       // body radius of a dog / owner
+  for (const p of P) for (const f of FOOT[p.layer] ?? []) {
+    const id = navLayers.push(p.layer) - 1; const [fx, fy, hx, hy, deg] = f; const a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a); const r = Math.hypot(hx, hy) + PAD;
+    for (let j = Math.max(0, Math.floor((fy - r - NAV.y0) / NAV.cs)); j <= Math.min(NAV.ny - 1, Math.floor((fy + r - NAV.y0) / NAV.cs)); j++)
+      for (let i = Math.max(0, Math.floor((fx - r - NAV.x0) / NAV.cs)); i <= Math.min(NAV.nx - 1, Math.floor((fx + r - NAV.x0) / NAV.cs)); i++) {
+        const c = j * NAV.nx + i; const [x, y] = cellXY(c); const dx = x - fx, dy = y - fy; const lx = dx * ca + dy * sa, ly = -dx * sa + dy * ca;
+        if (Math.abs(lx) <= hx + PAD && Math.abs(ly) <= hy + PAD && navCell[c] === 0) navCell[c] = id;
+      }
+  }
+}
+// a cell can be entered when it is open, or blocked only by the thing this walker is allowed into (pool, mud, its bench)
+const passable = (c: number, pass?: string, esc?: number) => c >= 0 && (navCell[c] === 0 || (navCell[c] > 0 && (navLayers[navCell[c]] === pass || navCell[c] === esc)));
+function lineOk(ax: number, ay: number, bx: number, by: number, pass?: string, esc?: number) {
+  const n = Math.ceil(Math.hypot(bx - ax, by - ay) / (NAV.cs * .5));
+  for (let k = 1; k <= n; k++) { const t = k / n; if (!passable(cellOf(ax + (bx - ax) * t, ay + (by - ay) * t), pass, esc)) return false; }
   return true;
 }
-// a point pulled inward into the always-open inner circle, along the same angle
-function radIn(x: number, y: number): [number, number] | null {
-  const dx = x - PARK_CENTER.x, dy = y - PARK_CENTER.y, r = Math.hypot(dx, dy); const R = INNER_R - 1.4;
-  if (r <= R) return null; return [PARK_CENTER.x + dx / r * R, PARK_CENTER.y + dy / r * R];
+function nearestOpen(c: number, pass?: string): number {
+  if (passable(c, pass)) return c; if (c < 0) return -1;
+  const seen = new Uint8Array(navCell.length); const q = [c]; seen[c] = 1;
+  for (let h = 0; h < q.length && h < 6000; h++) { const u = q[h]; if (passable(u, pass)) return u;
+    const ui = u % NAV.nx, uj = Math.floor(u / NAV.nx);
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const i = ui + di, j = uj + dj; if (i < 0 || j < 0 || i >= NAV.nx || j >= NAV.ny) continue; const v = j * NAV.nx + i; if (!seen[v] && navCell[v] !== -1) { seen[v] = 1; q.push(v); } } }
+  return -1;
 }
-type Mover = { x: number; y: number; tx: number; ty: number; flip: boolean; wp?: [number, number][]; pass?: string };
+// A* on the grid (8 directions, no corner cutting), then the path is pulled straight where the way is clear
+function findPath(ax: number, ay: number, bx: number, by: number, pass?: string): [number, number][] | null {
+  const s0 = cellOf(ax, ay); const esc = s0 >= 0 && navCell[s0] > 0 && navLayers[navCell[s0]] !== pass ? navCell[s0] : undefined;
+  const goal = nearestOpen(cellOf(bx, by), pass); if (s0 < 0 || goal < 0) return null;
+  const N = navCell.length; const gS = new Float32Array(N).fill(1e9), from = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
+  const gi = goal % NAV.nx, gj = Math.floor(goal / NAV.nx); const hh = (c: number) => { const di = Math.abs(c % NAV.nx - gi), dj = Math.abs(Math.floor(c / NAV.nx) - gj); return Math.max(di, dj) + .414 * Math.min(di, dj); };
+  const open: number[] = [s0]; const fS = new Float32Array(N).fill(1e9); gS[s0] = 0; fS[s0] = hh(s0);
+  let found = false, it = 0;
+  while (open.length && it++ < 20000) {
+    let bi = 0; for (let k = 1; k < open.length; k++) if (fS[open[k]] < fS[open[bi]]) bi = k;
+    const u = open[bi]; open[bi] = open[open.length - 1]; open.pop(); if (u === goal) { found = true; break; } if (closed[u]) continue; closed[u] = 1;
+    const ui = u % NAV.nx, uj = Math.floor(u / NAV.nx);
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      if (!di && !dj) continue; const i = ui + di, j = uj + dj; if (i < 0 || j < 0 || i >= NAV.nx || j >= NAV.ny) continue; const v = j * NAV.nx + i;
+      if (closed[v] || !passable(v, pass, esc)) continue;
+      if (di && dj && (!passable(uj * NAV.nx + i, pass, esc) || !passable(j * NAV.nx + ui, pass, esc))) continue;
+      const ng = gS[u] + (di && dj ? 1.414 : 1); if (ng < gS[v]) { gS[v] = ng; fS[v] = ng + hh(v); from[v] = u; open.push(v); }
+    }
+  }
+  if (!found) return null;
+  const cells: number[] = []; for (let c = goal; c !== -1; c = from[c]) cells.push(c); cells.reverse();
+  const pts = cells.map(cellXY); const out: [number, number][] = []; let cx = ax, cy = ay, k = 0;
+  while (k < pts.length - 1) { let far = k + 1; for (let m = pts.length - 1; m > k + 1; m--) if (lineOk(cx, cy, pts[m][0], pts[m][1], pass, esc)) { far = m; break; } out.push(pts[far]); [cx, cy] = pts[far]; k = far; }
+  return out;
+}
 function goTo(p: Mover, x: number, y: number) {
-  p.tx = x; p.ty = y; p.wp = [];
-  if (segOk(p.x, p.y, x, y)) return;
-  const a = radIn(p.x, p.y), b = radIn(x, y);
-  if (a) p.wp.push(a); if (b) p.wp.push(b);
+  p.tx = x; p.ty = y; p.wp = []; p.prog = undefined;
+  if (lineOk(p.x, p.y, x, y, p.pass, (() => { const c = cellOf(p.x, p.y); return c >= 0 && navCell[c] > 0 ? navCell[c] : undefined; })())) return;
+  const path = findPath(p.x, p.y, x, y, p.pass);
+  if (!path) { p.tx = p.x; p.ty = p.y; return; }                       // nowhere to go from here: stay and pick again
+  const goalOk = passable(cellOf(x, y), p.pass);
+  if (!path.length) { if (!goalOk) { p.tx = p.x; p.ty = p.y; } p.wp = []; return; }
+  const last = path[path.length - 1];
+  if (!goalOk) { p.tx = last[0]; p.ty = last[1]; path.pop(); }          // stop at the nearest open spot
+  else if (Math.hypot(last[0] - x, last[1] - y) < .3) path.pop();
+  p.wp = path;
 }
 // ---------- what is placed in the park, from item levels
 interface Placed { layer: string; key: string; flat?: boolean }
@@ -90,19 +157,17 @@ function placed(): Placed[] {
 // where each not-yet-built thing would stand (shown as a plot you can tap)
 const PLOT_LAYER: Record<string, string> = { water: 'water', bench: 'seatL_b', shade: 'seatL_s', quiet: 'quiet', seats: 'entry0', hurdle: 'hurdle2', aframe: 'aframe', weave: 'weave', tire: 'tire', tunnel: 'tunnel', clean: 'clean', bath: 'bath', sitter: 'sitter', mud: 'mud', pool: 'pool', toys: 'water' };
 const BLOCK_R: Record<string, number> = { clean: 2.4, bath: 2.6, sitter: 2.6, cafe: 2.4, cart: 1.4, pool: 2.6, mud: 2.2, quiet: 1.8, water: .9, tunnel: 1.2, aframe: 1.2, weave: 1.4, tire: .9, hurdle1: .8, hurdle2: .8 };
-function blockers() { const b: [number, number, number, string][] = []; for (const p of placed()) { const r = BLOCK_R[p.layer]; if (r) { const m = META.layers[p.layer]; b.push([m.wx, m.wy, r, p.layer]); } } return b; }
-let BLK: [number, number, number, string][] = [];
-const free = (x: number, y: number) => walkable(x, y) && !BLK.some(([bx, by, r]) => Math.hypot(x - bx, y - by) < r);
+const free = (x: number, y: number) => { const c = cellOf(x, y); return c >= 0 && navCell[c] === 0; };
 
 // seats owners can use: world position + facing
-interface Seat { x: number; y: number; flip: boolean; taken: string | null; need: () => boolean }
+interface Seat { x: number; y: number; flip: boolean; taken: string | null; need: () => boolean; layer: string }
 const SEATS: Seat[] = [
-  { x: -3.46, y: .56, flip: false, taken: null, need: () => g.lv.bench >= 1 },
-  { x: 3.46, y: .56, flip: true, taken: null, need: () => g.lv.bench >= 2 },
-  { x: -2.56, y: -10.2, flip: false, taken: null, need: () => g.park >= 2 && g.lv.seats >= 1 },
-  { x: 2.56, y: -10.2, flip: true, taken: null, need: () => g.park >= 2 && g.lv.seats >= 1 },
-  { x: -2.56, y: -13.6, flip: false, taken: null, need: () => g.park >= 2 && g.lv.seats >= 2 },
-  { x: 2.56, y: -13.6, flip: true, taken: null, need: () => g.park >= 2 && g.lv.seats >= 2 },
+  { x: -3.46, y: .56, flip: false, taken: null, layer: 'seatL_b', need: () => g.lv.bench >= 1 },
+  { x: 3.46, y: .56, flip: true, taken: null, layer: 'seatR_b', need: () => g.lv.bench >= 2 },
+  { x: -2.56, y: -10.2, flip: false, taken: null, layer: 'entry0_b', need: () => g.park >= 2 && g.lv.seats >= 1 },
+  { x: 2.56, y: -10.2, flip: true, taken: null, layer: 'entry1_b', need: () => g.park >= 2 && g.lv.seats >= 1 },
+  { x: -2.56, y: -13.6, flip: false, taken: null, layer: 'entry2_b', need: () => g.park >= 2 && g.lv.seats >= 2 },
+  { x: 2.56, y: -13.6, flip: true, taken: null, layer: 'entry3_b', need: () => g.park >= 2 && g.lv.seats >= 2 },
 ];
 
 // ---------- agents
@@ -130,7 +195,7 @@ function planDog(d: Dog) {
   { const [x, y] = randomFree(); goTo(d, x, y); } d.mode = prof.style === 'ball' && rnd() < .6 ? 'run' : 'walk';
 }
 function arrive(k: DogKey, count = true, inside = false) {
-  const [x, y] = inside ? randomFree(0, .56, 9) : GATE;
+  const [x, y] = inside ? randomFree(0, .56, 7.5) : GATE;
   const d: Dog = { k, x, y, tx: 0, ty: -8, mode: 'walk', pose: 'walkA', wait: 0, flip: false, phase: rnd() * 6, since: performance.now(), loops: 0 };
   if (inside) planDog(d); dogs.set(k, d);
   owners.set(k, { k, x: x + .6, y: y - .4, tx: x, ty: y, mode: 'walk', act: 'follow', until: performance.now() + 8000, flip: false, phase: rnd() * 6, seat: null });
@@ -148,28 +213,41 @@ function manageVisitors(t: number) {
 }
 function planOwner(o: Owner, t: number) {
   const d = dogs.get(o.k); const r = rnd();
-  if (o.seat) { o.seat.taken = null; o.seat = null; }
+  if (o.seat) { o.seat.taken = null; o.seat = null; o.pass = undefined; }
   const seats = SEATS.filter(s => s.need() && !s.taken);
-  if (seats.length && r < .35) { const s = seats[Math.floor(rnd() * seats.length)]; s.taken = o.k; o.seat = s; o.act = 'sit'; goTo(o, s.x, s.y); o.until = t + 15000 + rnd() * 20000; S.track(g, 'd_sit'); return; }
+  if (seats.length && r < .35) { const s = seats[Math.floor(rnd() * seats.length)]; s.taken = o.k; o.seat = s; o.act = 'sit'; o.pass = s.layer; goTo(o, s.x, s.y); o.until = t + 15000 + rnd() * 20000; S.track(g, 'd_sit'); return; }
   if (d && r < .6) { o.act = 'play'; o.until = t + 8000 + rnd() * 6000; return; }
   if (g.cafe && r < .72) { const m = META.layers[S.zoneLevel(g, 'cafe') >= 3 ? 'cafe' : 'cart']; const a = Math.atan2(m.wy - .56, m.wx); goTo(o, m.wx - Math.cos(a) * 2.8, m.wy - Math.sin(a) * 2.8); o.act = 'cafe'; o.until = t + 9000 + rnd() * 8000; return; }
   o.act = 'follow'; o.until = t + 10000 + rnd() * 10000;
 }
 function step(p: Mover, speed: number, dt: number): boolean {
   if (p.wp && p.wp.length) { const [wx, wy] = p.wp[0]; if (Math.hypot(wx - p.x, wy - p.y) < .15) { p.wp.shift(); return step(p, speed, dt); }
-    const q: Mover = { x: p.x, y: p.y, tx: wx, ty: wy, flip: p.flip, pass: p.pass }; stepTo(q, speed, dt); p.x = q.x; p.y = q.y; p.flip = q.flip; return false; }
+    const q: Mover = { x: p.x, y: p.y, tx: wx, ty: wy, flip: p.flip, pass: p.pass }; const ox = p.x, oy = p.y; stepTo(q, speed, dt); p.x = q.x; p.y = q.y; p.flip = q.flip;
+    if (p.x === ox && p.y === oy) { p.wp = []; p.tx = p.x; p.ty = p.y; return true; }   // blocked: stop and let the walker pick again
+    return false; }
   return stepTo(p, speed, dt);
 }
 function stepTo(p: Mover, speed: number, dt: number) {
   const dx = p.tx - p.x, dy = p.ty - p.y, dist = Math.hypot(dx, dy); if (dist < .05) return true;
-  const s = Math.min(dist, speed * dt); const nx = p.x + dx / dist * s, ny = p.y + dy / dist * s;
-  if (!walkable(nx, ny) && walkable(p.x, p.y)) { p.tx = p.x; p.ty = p.y; p.wp = []; return true; }   // never step into a locked area
-  const blk = p.pass ? BLK.filter(b => b[3] !== p.pass) : BLK;
-  if (!blk.some(([bx, by, r]) => Math.hypot(nx - bx, ny - by) < r * .85) || !blk.some(([bx, by, r]) => Math.hypot(p.x - bx, p.y - by) >= r * .85)) { p.x = nx; p.y = ny; }
-  else { // slide around the obstacle
-    const ox = p.x - dy / dist * s, oy = p.y + dx / dist * s; if (!blk.some(([bx, by, r]) => Math.hypot(ox - bx, oy - by) < r * .85)) { p.x = ox; p.y = oy; } else { p.tx = p.x; p.ty = p.y; return true; }
-  }
+  const s_ = Math.min(dist, speed * dt); const nx = p.x + dx / dist * s_, ny = p.y + dy / dist * s_;
+  const here = cellOf(p.x, p.y), esc = here >= 0 && navCell[here] > 0 ? navCell[here] : undefined;
+  const nc = cellOf(nx, ny);
+  // never into a locked area; never into an object, except to step out of the one we stand in (after leaving a bench)
+  if (nc < 0 || navCell[nc] === -1 || (!passable(nc, p.pass, esc) && passable(here, p.pass))) { p.tx = p.x; p.ty = p.y; p.wp = []; return true; }
+  p.x = nx; p.y = ny;
   if (Math.abs(dx) > .02) p.flip = dx < 0; return false;
+}
+// walkers that make no progress for 2.5 s pick a new goal instead of pushing against something forever
+function unlockNudge(p: Mover, dt: number) {
+  const c = cellOf(p.x, p.y); if (c >= 0 && navCell[c] !== -1) return false;
+  if (Math.abs(p.x) < 1.1 && p.y < 0) return false;                     // the path to the gate
+  const dx = PARK_CENTER.x - p.x, dy = PARK_CENTER.y - p.y, l = Math.hypot(dx, dy) || 1; p.x += dx / l * 1.2 * dt; p.y += dy / l * 1.2 * dt; p.wp = []; p.tx = p.x; p.ty = p.y; return true;
+}
+function stuckCheck(p: Mover, t: number) {
+  if (!p.prog) { p.prog = [p.x, p.y, t]; return false; }
+  if (Math.hypot(p.x - p.prog[0], p.y - p.prog[1]) > .25) { p.prog = [p.x, p.y, t]; return false; }
+  if (t - p.prog[2] > 2500 && Math.hypot(p.tx - p.x, p.ty - p.y) > .3) { p.prog = [p.x, p.y, t]; return true; }
+  return false;
 }
 // pool and mud pit footprints on the ground (world metres). Estimated from the renders; to be measured in Blender.
 // measured in Blender: pool water 4.1 x 2.9 m turned -132°, surface 0.48; mud 4.4 x 3.6 m turned 136°, surface 0.33; bench seat 0.71
@@ -186,7 +264,7 @@ const ellPt = (e: Ell, k: number, a = rnd() * 6.283): [number, number] => {
   if (k < 1) { const r = Math.sqrt(rnd()); lx *= r; ly *= r; }
   return toWorld(e, lx * e.rx * k, ly * e.ry * k);
 };
-function edgeNear(e: Ell, x: number, y: number, k = 1.25): [number, number] {
+function edgeNear(e: Ell, x: number, y: number, k = 1.55): [number, number] {
   const [lx, ly] = toLocal(e, x, y);
   for (let i = 0; i < 12; i++) { const a = Math.atan2(ly / e.ry, lx / e.rx) + (i % 2 ? 1 : -1) * Math.floor((i + 1) / 2) * .5; const pt = ellPt(e, k, a); if (walkable(pt[0], pt[1])) return pt; }
   return ellPt(e, k, -Math.PI / 2);
@@ -211,7 +289,7 @@ function actDog(d: Dog, t: number, dt: number) {
       else { d.pose = Math.floor(t / 650) % 3 === 2 ? 'sniff' : 'sleep'; if (rnd() < dt * .4) d.flip = !d.flip; }
       return;
     }
-    if (d.ph === 2) { if (step(d, 1.5, dt)) { d.pass = undefined; if (d.dirty && g.lv.bath) { d.act = 'bath'; d.ph = 0; goTo(d, ...bathDoor()); } else endAct(d); } else d.pose = walkPose(); return; }
+    if (d.ph === 2) { if (step(d, 1.5, dt)) { const c = cellOf(d.x, d.y); if (c >= 0 && navCell[c] > 0) { goTo(d, ...edgeNear(E, d.x, d.y, 1.8)); return; } d.pass = undefined; if (d.dirty && g.lv.bath) { d.act = 'bath'; d.ph = 0; goTo(d, ...bathDoor()); } else endAct(d); } else d.pose = walkPose(); return; }
   }
   if (d.act === 'bath') {
     if (d.ph === 0) { if (step(d, 1.4, dt)) { d.ph = 1; d.hidden = true; d.actUntil = t + 6000; } else d.pose = walkPose(); return; }
@@ -221,6 +299,8 @@ function actDog(d: Dog, t: number, dt: number) {
 function moveAll(dt: number, t: number) {
   for (const d of dogs.values()) {
     d.phase += dt * (d.mode === 'run' ? 9 : 6);
+    if (unlockNudge(d, dt)) continue;
+    if (stuckCheck(d, t)) { if (d.mode === 'leave') goTo(d, GATE[0], GATE[1] - 1); else if (d.act) { const fx = d.act; d.act = undefined; d.pass = undefined; d.ph = 0; if (fx === 'bath') d.hidden = false; planDog(d); } else planDog(d); }
     if (d.act && d.mode !== 'leave') { actDog(d, t, dt); continue; }
     if (d.wait > 0) { d.wait -= dt; continue; }
     const arrived = step(d, d.mode === 'run' ? 3.6 : d.mode === 'leave' ? 2.2 : 1.4, dt);
@@ -239,16 +319,21 @@ function moveAll(dt: number, t: number) {
   for (const o of owners.values()) {
     o.phase += dt * (o.mode === 'run' ? 8 : 5);
     const d = dogs.get(o.k);
-    if (o.act === 'leave') { o.mode = 'walk'; if (step(o, 1.6, dt) && !d) owners.delete(o.k); continue; }
+    if (o.act === 'leave') { o.mode = 'walk'; if (stuckCheck(o, t)) goTo(o, GATE[0] + .5, GATE[1] - 1); if (step(o, 1.6, dt) && !d) owners.delete(o.k); continue; }
+    if (unlockNudge(o, dt)) continue;
+    { const c = cellOf(o.x, o.y);                                          // standing up from a bench: step off it first
+      if (o.mode !== 'sit' && o.act !== 'sit' && c >= 0 && navCell[c] > 0 && navLayers[navCell[c]] !== o.pass) {
+        const n = nearestOpen(c); if (n >= 0) { const [x, y] = cellXY(n); o.tx = x; o.ty = y; o.wp = []; const esc0 = navCell[c]; const nx = o.x + Math.sign(x - o.x) * Math.min(Math.abs(x - o.x), 1.3 * dt), ny = o.y + Math.sign(y - o.y) * Math.min(Math.abs(y - o.y), 1.3 * dt); const nc = cellOf(nx, ny); if (nc >= 0 && (navCell[nc] === 0 || navCell[nc] === esc0)) { o.x = nx; o.y = ny; } o.mode = 'walk'; continue; } } }
+    if (stuckCheck(o, t) && o.act !== 'sit') { { o.act = 'follow'; o.pass = undefined; o.until = t + 4000; if (d) goTo(o, d.x, d.y); } }
     const dAct = d?.act === 'swim' && d.ph === 1 ? 'swim' : d?.act === 'mud' && d.ph === 1 ? 'mud' : null;
     if (dAct && (o.act === 'follow' || o.act === 'play')) {
-      if (dAct === 'swim') { if (rnd() < .5) { o.act = 'wade'; o.pass = 'pool'; goTo(o, ...edgeNear(POOL, o.x, o.y, 1.1)); } else { o.act = 'watch'; goTo(o, ...edgeNear(POOL, o.x, o.y, 1.35)); } }
-      else { o.act = 'cheer'; goTo(o, ...edgeNear(MUD, o.x, o.y, 1.4)); }
+      if (dAct === 'swim') { if (rnd() < .5) { o.act = 'wade'; o.pass = 'pool'; goTo(o, ...edgeNear(POOL, o.x, o.y, 1.1)); } else { o.act = 'watch'; goTo(o, ...edgeNear(POOL, o.x, o.y, 1.7)); } }
+      else { o.act = 'cheer'; goTo(o, ...edgeNear(MUD, o.x, o.y, 1.7)); }
       o.until = t + 60000;
     }
     if ((o.act === 'wade' || o.act === 'watch' || o.act === 'cheer') && !dAct) {
       o.act = 'follow'; o.until = t + 8000;
-      if (o.pass === 'pool' && inEll(POOL, o.x, o.y, 1.05)) { goTo(o, ...edgeNear(POOL, o.x, o.y, 1.3)); o.wp = o.wp ?? []; }
+      if (o.pass === 'pool' && inEll(POOL, o.x, o.y, 1.05)) { goTo(o, ...edgeNear(POOL, o.x, o.y, 1.6)); o.wp = o.wp ?? []; }
     }
     if (o.act === 'wade' || o.act === 'watch' || o.act === 'cheer') {
       if (o.act === 'wade' && d && Math.hypot(o.tx - o.x, o.ty - o.y) < .05 && Math.hypot(d.x - o.x, d.y - o.y) > 1.4) { const a = Math.atan2(o.y - d.y, o.x - d.x); const x = d.x + Math.cos(a) * .9, y = d.y + Math.sin(a) * .7; if (inEll(POOL, x, y, .8)) goTo(o, x, y); }
@@ -379,7 +464,7 @@ function draw(t: number) {
     ctx.fillStyle = '#5A5870'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, X, Y + 1);
     hits.push({ kind: 'expand', id: String(s.lv), x: X - tw / 2, y: Y - 14, w: tw, h: 28 });
   }
-  const P = placed(); BLK = blockers();
+  const P = placed(); buildNav();
   P.forEach(p => { if (!p.flat && META.layers[p.layer]?.g) drawLayer(p.layer, 'G_'); });
   P.filter(p => p.flat).forEach(p => { if (META.layers[p.layer]?.g) drawLayer(p.layer, 'G_'); drawLayer(p.layer); });
   // empty plots for things you can build now
@@ -658,11 +743,28 @@ loadAll().then(() => {
   cam.s = homeS(); focusWorld(0, -1); wasLand = LAND(); measureUI(); sideColumn();
   document.body.classList.add('ready'); zoneBar();
   if (awayAdded >= 1) toast(`ระหว่างที่ไม่อยู่ เหรียญสะสม ${fmt(awayAdded)} รอให้เก็บ`);
-  BLK = blockers();
+  buildNav();
   for (let i = 0; i < Math.min(3, S.capacity(g)); i++) { const k = S.nextVisitor(g, [...dogs.keys()]); if (k) arrive(k, false, true); }
   requestAnimationFrame(t => { lastT = t; frame(t); });
 });
-(window as any).__game = { walkable, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
+// test hook: run the walkers for a while without drawing, and report anyone inside an object or a locked area, or stuck in place
+function simCheck(sec: number) {
+  buildNav(); let t = performance.now(); const inObj = new Map<string, number>(), still = new Map<string, [number, number, number]>(); let maxIn = 0, whereIn = '', maxStill = 0, worst = '', locked = 0;
+  for (let i = 0; i < sec * 30; i++) {
+    t += 33.3; manageVisitors(t); moveAll(1 / 30, t);
+    for (const a of [...dogs.values(), ...owners.values()] as any[]) {
+      const id = (a.pose ? 'dog:' : 'own:') + a.k; const c = cellOf(a.x, a.y);
+      if (c >= 0 && navCell[c] === -1 && !(Math.abs(a.x) < 1.1 && a.y < 0)) locked++;
+      const wrong = c >= 0 && navCell[c] > 0 && navLayers[navCell[c]] !== a.pass && !a.hidden && a.mode !== 'sit';
+      if (wrong) { const s0 = inObj.get(id) ?? t; inObj.set(id, s0); if (t - s0 > maxIn) { maxIn = t - s0; whereIn = `${id} ${a.act ?? a.mode} in ${navLayers[navCell[c]]}`; } } else inObj.delete(id);
+      const trying = (a.mode === 'walk' || a.mode === 'run' || a.mode === 'leave') && !(a.wait > 0) && Math.hypot(a.tx - a.x, a.ty - a.y) > .3;
+      const s0 = still.get(id); if (!trying || !s0 || Math.hypot(a.x - s0[0], a.y - s0[1]) > .2) still.set(id, [a.x, a.y, t]);
+      else if (t - s0[2] > maxStill) { maxStill = t - s0[2]; worst = `${id} ${a.act ?? a.mode} @${a.x.toFixed(1)},${a.y.toFixed(1)}`; }
+    }
+  }
+  return { lockedSamples: locked, maxInObjectSec: +(maxIn / 1000).toFixed(1), whereIn, maxStuckSec: +(maxStill / 1000).toFixed(1), worst, agents: dogs.size + owners.size };
+}
+(window as any).__game = { walkable, simCheck, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
 
 // ---------- sound: only a soft coin, nature ambience, and an occasional quiet bark (all from files)
