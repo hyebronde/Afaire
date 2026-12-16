@@ -1,6 +1,11 @@
 // Paw Parku v3 — clay park rendered in Blender, dogs and owners roam the whole park
 import { AREAS, CAFE_BUILD, DAILY, DOG_ORDER, DOGS, INNER_R, ITEMS, OFFLINE_CAP_MIN, OUTER_R, PARK_CENTER, PARK_MAX, PARK_UNLOCK, SAVE_KEY, SECTORS, TODOS, ZONES } from './data.js';
 import * as S from './sim.js';
+const AART = {};
+const BUILT = ['cafe']; // areas whose contents have been modelled
+const XMAS_AREAS = ['cafe']; // areas with a Christmas version, shown all of December
+const XMAS = (() => { const q = new URLSearchParams(location.search).get('xmas'); return q === null ? new Date().getMonth() === 11 : q === '1'; })();
+const artFile = (k) => `g3/A_${k}${XMAS && XMAS_AREAS.includes(k) ? '_xmas' : ''}`;
 let KING = null;
 let KOFF = [0, 0], KSC = 2;
 let META;
@@ -30,6 +35,10 @@ async function loadAll() {
     }
     for (const k in META.chars)
         jobs.push(load('S_' + k, `g3/S_${k}.webp`));
+    // built-out areas: a lawn patch drawn over the kingdom map once open, plus cut-outs of tall things for depth sorting
+    for (const a of AREAS.filter(q => BUILT.includes(q.key)))
+        jobs.push(fetch(`${artFile(a.key)}.json`).then(r => r.ok ? r.json() : null).then(j => { if (!j)
+            return; AART[a.key] = j; return Promise.all([load('A_' + a.key, `${artFile(a.key)}.webp`), load('AO_' + a.key, `${artFile(a.key)}_occ.webp`)]).then(() => { }); }).catch(() => { }));
     await Promise.all(jobs);
 }
 // ---------- state
@@ -128,26 +137,33 @@ function buildNav() {
     navLayers = [''];
     for (let c = 0; c < navCell.length; c++) {
         const [x, y] = cellXY(c);
-        if (!walkable(x, y))
+        if (!walkable(x, y) && !(Math.abs(x) < 1.1 && y < -12 && y > GATE[1] - 1.6))
             navCell[c] = -1;
-    }
+    } // the gate path stays open
     const PAD = .22; // body radius of a dog / owner
+    const feet = [];
     for (const p of P)
-        for (const f of FOOT[p.layer] ?? []) {
-            const id = navLayers.push(p.layer) - 1;
-            const [fx, fy, hx, hy, deg] = f;
-            const a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
-            const r = Math.hypot(hx, hy) + PAD;
-            for (let j = Math.max(0, Math.floor((fy - r - NAV.y0) / NAV.cs)); j <= Math.min(NAV.ny - 1, Math.floor((fy + r - NAV.y0) / NAV.cs)); j++)
-                for (let i = Math.max(0, Math.floor((fx - r - NAV.x0) / NAV.cs)); i <= Math.min(NAV.nx - 1, Math.floor((fx + r - NAV.x0) / NAV.cs)); i++) {
-                    const c = j * NAV.nx + i;
-                    const [x, y] = cellXY(c);
-                    const dx = x - fx, dy = y - fy;
-                    const lx = dx * ca + dy * sa, ly = -dx * sa + dy * ca;
-                    if (Math.abs(lx) <= hx + PAD && Math.abs(ly) <= hy + PAD && navCell[c] === 0)
-                        navCell[c] = id;
-                }
-        }
+        for (const f of FOOT[p.layer] ?? [])
+            feet.push([p.layer, f]);
+    for (const a of AREAS)
+        if (g.park >= a.lv)
+            for (const f of AART[a.key]?.foot ?? [])
+                feet.push(['area_' + a.key, f]);
+    for (const [layer, f] of feet) {
+        const id = navLayers.push(layer) - 1;
+        const [fx, fy, hx, hy, deg] = f;
+        const a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+        const r = Math.hypot(hx, hy) + PAD;
+        for (let j = Math.max(0, Math.floor((fy - r - NAV.y0) / NAV.cs)); j <= Math.min(NAV.ny - 1, Math.floor((fy + r - NAV.y0) / NAV.cs)); j++)
+            for (let i = Math.max(0, Math.floor((fx - r - NAV.x0) / NAV.cs)); i <= Math.min(NAV.nx - 1, Math.floor((fx + r - NAV.x0) / NAV.cs)); i++) {
+                const c = j * NAV.nx + i;
+                const [x, y] = cellXY(c);
+                const dx = x - fx, dy = y - fy;
+                const lx = dx * ca + dy * sa, ly = -dx * sa + dy * ca;
+                if (Math.abs(lx) <= hx + PAD && Math.abs(ly) <= hy + PAD && navCell[c] === 0)
+                    navCell[c] = id;
+            }
+    }
 }
 // a cell can be entered when it is open, or blocked only by the thing this walker is allowed into (pool, mud, its bench)
 const passable = (c, pass, esc) => c >= 0 && (navCell[c] === 0 || (navCell[c] > 0 && (navLayers[navCell[c]] === pass || navCell[c] === esc)));
@@ -565,6 +581,9 @@ function stepTo(p, speed, dt) {
         p.flip = dx < 0;
     return false;
 }
+// last resort for someone going home with no path: walk straight at the gate (rare; better than standing forever)
+function straightTo(p, x, y, speed, dt) { const dx = x - p.x, dy = y - p.y, l = Math.hypot(dx, dy); if (l < .05)
+    return; const s_ = Math.min(l, speed * dt); p.x += dx / l * s_; p.y += dy / l * s_; p.tx = p.x; p.ty = p.y; p.flip = dx < 0; }
 // walkers that make no progress for 2.5 s pick a new goal instead of pushing against something forever
 function unlockNudge(p, dt) {
     const c = cellOf(p.x, p.y);
@@ -732,6 +751,11 @@ function moveAll(dt, t) {
         d.phase += dt * (d.mode === 'run' ? 9 : 6);
         if (unlockNudge(d, dt))
             continue;
+        if (d.mode === 'leave' && !d.wp?.length && Math.hypot(d.tx - GATE[0], d.ty - GATE[1] + 1) > .6) {
+            goTo(d, GATE[0], GATE[1] - 1);
+            if (Math.hypot(d.tx - d.x, d.ty - d.y) < .05)
+                straightTo(d, GATE[0], GATE[1] - 1, 2.2, dt);
+        }
         if (stuckCheck(d, t)) {
             if (d.mode === 'leave')
                 goTo(d, GATE[0], GATE[1] - 1);
@@ -820,9 +844,10 @@ function moveAll(dt, t) {
                     const esc0 = navCell[c];
                     const nx = o.x + Math.sign(x - o.x) * Math.min(Math.abs(x - o.x), 1.3 * dt), ny = o.y + Math.sign(y - o.y) * Math.min(Math.abs(y - o.y), 1.3 * dt);
                     const nc = cellOf(nx, ny);
-                    if (nc >= 0 && (navCell[nc] === 0 || navCell[nc] === esc0)) {
+                    if (nc >= 0 && navCell[nc] !== -1) {
                         o.x = nx;
                         o.y = ny;
+                        void esc0; /* escaping may cross a neighbouring object (bench + side seat) */
                     }
                     o.mode = 'walk';
                     continue;
@@ -831,12 +856,23 @@ function moveAll(dt, t) {
         }
         if (o.act === 'leave') {
             o.mode = 'walk';
-            if (stuckCheck(o, t))
+            if (stuckCheck(o, t) || (!o.wp?.length && Math.hypot(o.tx - GATE[0] - .5, o.ty - GATE[1] + 1) > .6)) {
                 goTo(o, GATE[0] + .5, GATE[1] - 1);
-            if (step(o, 1.6, dt) && !d)
+                if (Math.hypot(o.tx - o.x, o.ty - o.y) < .05)
+                    straightTo(o, GATE[0] + .5, GATE[1] - 1, 1.6, dt);
+            }
+            const atGate = Math.hypot(o.x - GATE[0] - .5, o.y - GATE[1] + 1) < 1;
+            if (atGate && d) {
+                o.tx = o.x;
+                o.ty = o.y;
+                o.wp = [];
+                o.mode = 'stand';
+                continue;
+            } // wait at the gate for the dog
+            if ((step(o, 1.6, dt) || atGate) && !d)
                 owners.delete(o.k);
             continue;
-        }
+        } // the last step onto the gate path can be refused; close enough counts
         if (unlockNudge(o, dt))
             continue;
         if (stuckCheck(o, t) && o.act !== 'sit') {
@@ -1142,23 +1178,28 @@ function drawAreas() {
             ctx.stroke();
             ctx.restore();
         }
-        const [X, Y] = W2S(a.c[0], a.c[1]);
-        if (X < -200 || X > VW + 200 || Y < -60 || Y > VH + 60)
-            continue;
-        const label = locked ? `🔒 ${a.name} · สนาม Lv.${a.lv}` : a.name;
-        ctx.font = '600 13px -apple-system,sans-serif';
-        const tw = ctx.measureText(label).width + 22;
-        ctx.fillStyle = 'rgba(255,255,255,.93)';
-        ctx.beginPath();
-        ctx.roundRect(X - tw / 2, Y - 15, tw, 30, 15);
-        ctx.fill();
-        ctx.fillStyle = '#5A5870';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, X, Y + 1);
-        if (locked)
-            hits.push({ kind: 'expand', id: String(a.lv), x: X - tw / 2, y: Y - 15, w: tw, h: 30 });
+        if (!locked && AART[a.key])
+            continue; // built-out areas get their sign at the front rim, drawn over everything (areaSign)
+        areaSign(a, locked, a.c[1]);
     }
+}
+function areaSign(a, locked, wy) {
+    const [X, Y] = W2S(a.c[0], wy);
+    if (X < -200 || X > VW + 200 || Y < -60 || Y > VH + 60)
+        return;
+    const label = locked ? `🔒 ${a.name} · สนาม Lv.${a.lv}` : a.name;
+    ctx.font = '600 13px -apple-system,sans-serif';
+    const tw = ctx.measureText(label).width + 22;
+    ctx.fillStyle = 'rgba(255,255,255,.93)';
+    ctx.beginPath();
+    ctx.roundRect(X - tw / 2, Y - 15, tw, 30, 15);
+    ctx.fill();
+    ctx.fillStyle = '#5A5870';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, X, Y + 1);
+    if (locked)
+        hits.push({ kind: 'expand', id: String(a.lv), x: X - tw / 2, y: Y - 15, w: tw, h: 30 });
 }
 // locked slices: drawn once into a base-image-sized canvas (quarter scale), clipped by the lawn mask so trees in front stay bright
 let shadeCv = null, shadeFor = -1;
@@ -1226,6 +1267,13 @@ function draw(t) {
                     continue;
                 ctx.drawImage(im, X, Y, w + .5, h + .5);
             }
+    for (const a of AREAS) {
+        const art = AART[a.key], im = IMG['A_' + a.key];
+        if (!art || !im?.width || g.park < a.lv)
+            continue;
+        const [X, Y] = SC(KOFF[0] + art.patch[0] * KSC, KOFF[1] + art.patch[1] * KSC);
+        ctx.drawImage(im, X, Y, im.width * KSC * cam.s, im.height * KSC * cam.s);
+    }
     const base = IMG.base;
     if (base?.width) {
         const [X, Y] = SC(0, 0);
@@ -1317,6 +1365,14 @@ function draw(t) {
             const can = isCanopy(p.layer);
             items.push({ y: can ? m.wy - .6 : m.wy, f: () => { drawLayer(p.layer, 'L_', can && hidesSomeone(p.layer) ? .45 : 1); const [X, Y] = SC(m.x, m.y); hits.push({ kind: p.key === 'cafe' ? 'zone' : 'item', id: p.key === 'cafe' ? 'cafe' : p.key, x: X, y: Y, w: m.w * cam.s, h: m.h * cam.s }); } });
         }
+    for (const a of AREAS) {
+        const art = AART[a.key], im = IMG['AO_' + a.key];
+        if (!art || !im?.width || g.park < a.lv)
+            continue;
+        items.push({ y: -1e9, f: () => areaSign(a, false, a.c[1] - a.h[1] * .9) });
+        for (const o of art.occ)
+            items.push({ y: o.wy, f: () => { const [X, Y] = SC(KOFF[0] + o.x * KSC, KOFF[1] + o.y * KSC); ctx.drawImage(im, o.sx, 0, o.w, o.h, X, Y, o.w * KSC * cam.s, o.h * KSC * cam.s); } });
+    }
     for (const d of dogs.values())
         if (!d.hidden)
             items.push({ y: d.y, f: () => {
@@ -2038,13 +2094,13 @@ function simCheck(sec) {
                 still.set(id, [a.x, a.y, t]);
             else if (t - s0[2] > maxStill) {
                 maxStill = t - s0[2];
-                worst = `${id} ${a.act ?? a.mode} @${a.x.toFixed(1)},${a.y.toFixed(1)}`;
+                worst = `${id} ${a.act ?? a.mode} @${a.x.toFixed(1)},${a.y.toFixed(1)} → ${a.tx.toFixed(1)},${a.ty.toFixed(1)} wp${(a.wp ?? []).length} pass ${a.pass} cell ${navCell[cellOf(a.x, a.y)]} mode ${a.mode} until ${((a.until ?? 0) - t) | 0} dog ${(() => { const d = dogs.get(a.k); return d ? d.mode + '/' + d.act + '@' + d.x.toFixed(2) + ',' + d.y.toFixed(2) + '→' + d.tx.toFixed(1) + ',' + d.ty.toFixed(1) + ' wp' + (d.wp ?? []).length + ' w' + d.wait.toFixed(1) + ' p' + d.pass + ' h' + d.hidden : '-'; })()} seat ${a.seat?.taken}`;
             }
         }
     }
     return { lockedSamples: locked, maxInObjectSec: +(maxIn / 1000).toFixed(1), whereIn, maxStuckSec: +(maxStill / 1000).toFixed(1), worst, agents: dogs.size + owners.size };
 }
-window.__game = { walkable, simCheck, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
+window.__game = { walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator)
     navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => { });
 // ---------- sound: only a soft coin, nature ambience, and an occasional quiet bark (all from files)
