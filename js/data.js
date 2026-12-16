@@ -6,8 +6,8 @@ export const OFFLINE_CAP_MIN = 8 * 60; // coins pile up for at most 8 hours
 export const CAFE_BUILD = 700;
 export const BASE_SAT = 45;
 // ---- park levels: each level opens one more slice of the outer lawn
-export const PARK_MAX = 8;
-export const PARK_COST = [0, 0, 3000, 7000, 14000, 24000, 38000, 58000, 90000]; // index = level to reach
+export const PARK_MAX = 12;
+export const PARK_COST = [0, 0, 3000, 7000, 14000, 24000, 38000, 58000, 90000, 140000, 210000, 320000, 480000]; // index = level to reach
 export const PARK_CENTER = { x: 0, y: .56 };
 export const INNER_R = 8.6, OUTER_R = 16.4;
 // angle ranges in degrees, counter-clockwise from +x (east); a1 may be below a0 for a slice that crosses east
@@ -22,12 +22,24 @@ export const SECTORS = [
 export const PARK_UNLOCK = {
     2: 'ลานทางเข้า · ชุดม้านั่ง · รั้วกระโดด · หมาใหม่ Kuri, Puff',
     3: 'ลานวิ่ง · ที่ลาดสามเหลี่ยม · เสาซิกแซก · ทีมทำความสะอาด · หมาใหม่ Pico, Coco',
-    4: 'ลานบ้านพัก · ห่วงยางกระโดด · หมาใหม่ Jack, Grey',
+    4: 'ลานบ้านพัก · ห่วงยางกระโดด · เปิดทางสู่ลานคาเฟ่ · หมาใหม่ Jack, Grey',
     5: 'ลานบ่อโคลน · บ่อโคลน · อุโมงค์ · โซนอาบน้ำ · หมาใหม่ Butter',
-    6: 'ลานสระ · สระว่ายน้ำหมา · หมาใหม่ Dot, Snow',
+    6: 'ลานสระ · สระว่ายน้ำหมา · เปิดลู่วิ่งแข่ง · หมาใหม่ Dot, Snow',
     7: 'ของเล่นทั่วสนาม · โซนพี่เลี้ยง · หมาใหม่ Oreo',
-    8: 'ไฟประดับและงานเทศกาลสวน',
+    8: 'ไฟประดับและงานเทศกาลสวน · เปิดลานน้ำ',
+    9: 'รายได้สนามเพิ่ม · ปูทางสู่ลานฝึก agility',
+    10: 'เปิดลานฝึก agility · พื้นที่ใหม่ทางซ้ายบน',
+    11: 'รายได้สนามเพิ่ม · ปูทางสู่ลานเทศกาล',
+    12: 'เปิดลานเทศกาล · พื้นที่ใหม่ด้านบน',
 };
+// the kingdom around the main park (positions from the Blender scene)
+export const AREAS = [
+    { key: 'cafe', name: 'ลานคาเฟ่', c: [31, 22], h: [9, 7], lv: 4 },
+    { key: 'race', name: 'ลู่วิ่งแข่ง', c: [38, -8], h: [15, 10], lv: 6 },
+    { key: 'water', name: 'ลานน้ำ', c: [-36, -6], h: [11, 8], lv: 8 },
+    { key: 'agility', name: 'ลานฝึก agility', c: [-32, 24], h: [10, 7], lv: 10 },
+    { key: 'festival', name: 'ลานเทศกาล', c: [0, 37], h: [12, 7], lv: 12 },
+];
 // income (฿/min) at level L = base + per*(L-1) when L ≥ 1; cost to reach level L+1 = cost0 * 1.7^L
 export const ITEMS = [
     { key: 'water', zone: 'park', name: 'น้ำพุน้ำดื่ม', icon: '💧', base: 6, per: 3, max: 3, cost0: 150, sat: [6, 2, 2], startLv: 0 },

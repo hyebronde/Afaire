@@ -17,7 +17,7 @@ ok('expanding the park: cost, money check, +฿10/min, +1 dog, items unlock', ()
   g.money = 3000; assert.equal(S.expand(g, T0), null); assert.equal(g.park, 2); assert.equal(g.money, 0); assert.equal(S.totalRate(g), 30); assert.equal(S.capacity(g), 4);
   g.money = 99999; assert.equal(S.canUpgrade(g, 'seats'), null); assert.match(S.canUpgrade(g, 'pool'), /Lv\.6/);
 });
-ok('park stops at Lv.8', () => { const g = S.newGame(T0); g.money = 1e9; for (let i = 0; i < 10; i++) S.expand(g, T0); assert.equal(g.park, 8); assert.match(S.canExpand(g), /ใหญ่สุด/); });
+ok('park stops at Lv.12', () => { const g = S.newGame(T0); g.money = 1e9; for (let i = 0; i < 15; i++) S.expand(g, T0); assert.equal(g.park, 12); assert.match(S.canExpand(g), /ใหญ่สุด/); });
 ok('new dogs visit only from their park level', () => {
   const g = S.newGame(T0); assert.equal(S.dogsAvailable(g).length, 6); g.park = 3; assert.equal(S.dogsAvailable(g).length, 13); g.park = 8; assert.equal(S.dogsAvailable(g).length, 26);
 });

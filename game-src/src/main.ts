@@ -1,10 +1,11 @@
 // Paw Parku v3 — clay park rendered in Blender, dogs and owners roam the whole park
-import { CAFE_BUILD, DAILY, DOG_ORDER, DOGS, DogKey, INNER_R, ITEMS, OFFLINE_CAP_MIN, OUTER_R, PARK_CENTER, PARK_MAX, PARK_UNLOCK, SAVE_KEY, SECTORS, STORIES, TODOS, ZONES, ZoneKey } from './data.js';
+import { AREAS, CAFE_BUILD, DAILY, DOG_ORDER, DOGS, DogKey, INNER_R, ITEMS, OFFLINE_CAP_MIN, OUTER_R, PARK_CENTER, PARK_MAX, PARK_UNLOCK, SAVE_KEY, SECTORS, STORIES, TODOS, ZONES, ZoneKey } from './data.js';
 import * as S from './sim.js';
 
 // ---------- assets
 interface LayerMeta { x: number; y: number; w: number; h: number; wx: number; wy: number; g?: number; ob?: number[] }
 interface CharMeta { frames: string[]; fw: number; fh: number; ax: number; ay: number }
+let KING: { res: number[]; aff: { o: number[]; ex: number[] }; paths: Record<string, number[][]>; pathW: number } | null = null; let KOFF = [0, 0], KSC = 2;
 let META: { base: { res: number[]; aff: { o: number[]; ex: number[]; ey: number[]; ez: number[] } }; layers: Record<string, LayerMeta>; chars: Record<string, CharMeta> };
 const IMG: Record<string, HTMLImageElement> = {};
 function load(n: string, src: string) { return new Promise<void>(res => { const i = new Image(); i.onload = () => res(); i.onerror = () => res(); i.decoding = 'async'; i.src = src; IMG[n] = i; }); }
@@ -13,6 +14,9 @@ async function loadAll() {
   const jobs = [load('base', 'g3/base.webp')];
   for (const k in META.layers) { jobs.push(load('L_' + k, `g3/L_${k}.webp`)); if (META.layers[k].g) jobs.push(load('G_' + k, `g3/G_${k}.webp`)); }
   jobs.push(load('mask', 'g3/mask_lawn.webp'));
+  try { KING = await (await fetch('g3/kingdom.json')).json(); } catch { KING = null; }
+  if (KING) { KSC = META.base.aff.ex[0] / KING.aff.ex[0]; KOFF = [META.base.aff.o[0] - KSC * KING.aff.o[0], META.base.aff.o[1] - KSC * KING.aff.o[1]];
+    for (let j = 0; j * 1024 < KING.res[1]; j++) for (let i = 0; i * 1024 < KING.res[0]; i++) jobs.push(load(`K_${j}_${i}`, `g3/K_${j}_${i}.webp`)); }
   for (const k in META.chars) jobs.push(load('S_' + k, `g3/S_${k}.webp`));
   await Promise.all(jobs);
 }
@@ -35,10 +39,11 @@ const DESK = () => VW >= 900;
 const SC = (bx: number, by: number): [number, number] => [(bx - cam.x) * cam.s + VW / 2, (by - cam.y) * cam.s + VH / 2];
 const W2S = (x: number, y: number, z = GROUND) => { const [bx, by] = B(x, y, z); return SC(bx, by); };
 function resize() { DPR = Math.min(2, window.devicePixelRatio || 1); VW = cv.clientWidth; VH = cv.clientHeight; cv.width = Math.round(VW * DPR); cv.height = Math.round(VH * DPR); }
-const sMin = () => Math.max(VW / 2736, VH / 3816) * 1.02, sMax = 1.1;
+const WORLD = () => KING ? [KOFF[0], KOFF[1], KING.res[0] * KSC, KING.res[1] * KSC] : [0, 0, 2736, 3816];
+const sMin = () => { const w = WORLD(); return Math.max(VW / w[2], VH / w[3]) * 1.02; }, sMax = 1.1;
 function clampCam() {
   cam.s = Math.max(sMin(), Math.min(sMax, cam.s));
-  const hw = VW / 2 / cam.s, hh = VH / 2 / cam.s; cam.x = Math.max(hw, Math.min(2736 - hw, cam.x)); cam.y = Math.max(hh, Math.min(3816 - hh, cam.y));
+  const w = WORLD(); const hw = VW / 2 / cam.s, hh = VH / 2 / cam.s; cam.x = Math.max(w[0] + hw, Math.min(w[0] + w[2] - hw, cam.x)); cam.y = Math.max(w[1] + hh, Math.min(w[1] + w[3] - hh, cam.y));
 }
 function focusWorld(x: number, y: number) { const [bx, by] = B(x, y); cam.x = bx; cam.y = by; clampCam(); }
 
@@ -46,9 +51,20 @@ function focusWorld(x: number, y: number) { const [bx, by] = B(x, y); cam.x = bx
 const ang = (x: number, y: number) => (Math.atan2(y - PARK_CENTER.y, x - PARK_CENTER.x) * 180 / Math.PI + 360) % 360;
 const inSlice = (a: number, a0: number, a1: number) => a0 <= a1 ? a >= a0 && a < a1 : a >= a0 || a < a1;
 function sectorAt(x: number, y: number) { const a = ang(x, y); return SECTORS.find(s => inSlice(a, s.a0, s.a1))!; }
+// open kingdom areas (unlocked by the main park level) and the paths that lead to them
+function inArea(x: number, y: number) {
+  for (const a of AREAS) {
+    if (g.park < a.lv) continue;
+    if (((x - a.c[0]) / (a.h[0] - .6)) ** 2 + ((y - a.c[1]) / (a.h[1] - .6)) ** 2 <= 1) return true;
+    const P = KING?.paths[a.key]; if (!P) continue; const hw = (KING!.pathW / 2) - .25;
+    for (let i = 0; i + 1 < P.length; i++) { const [ax, ay] = P[i], [bx, by] = P[i + 1]; const dx = bx - ax, dy = by - ay; const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))); if (Math.hypot(x - ax - dx * t, y - ay - dy * t) < hw) return true; }
+  }
+  return false;
+}
 function walkable(x: number, y: number) {
   const r = Math.hypot(x - PARK_CENTER.x, y - PARK_CENTER.y);
   if (Math.abs(x) < 1.1 && y < 0 && y > -17.5) return true;            // path to the gate is always open
+  if (inArea(x, y)) return true;
   if (r > OUTER_R) return false;
   if (r <= INNER_R) return true;
   return sectorAt(x, y).lv <= g.park;
@@ -65,7 +81,7 @@ const FOOT: Record<string, number[][]> = {
   entry0_b: [[-2.64, -10.2, .83, .29, 90]], entry0_s: [[-3.5, -10.2, .3, .3, 0]], entry1_b: [[2.64, -10.2, .83, .29, -90]], entry1_s: [[3.5, -10.2, .3, .3, 0]],
   entry2_b: [[-2.64, -13.6, .83, .29, 90]], entry2_s: [[-3.5, -13.6, .3, .3, 0]], entry3_b: [[2.64, -13.6, .83, .29, -90]], entry3_s: [[3.5, -13.6, .3, .3, 0]],
 };
-const NAV = { x0: -17.6, y0: -17.8, cs: .25, nx: 141, ny: 143 };
+const NAV = { x0: -48, y0: -18.5, cs: .3, nx: 350, ny: 222 };
 let navCell = new Int16Array(NAV.nx * NAV.ny);       // 0 open · -1 locked / off the park · n>0 blocked by layer n
 let navLayers: string[] = [''], navSig = '';
 const cellOf = (x: number, y: number) => { const i = Math.floor((x - NAV.x0) / NAV.cs), j = Math.floor((y - NAV.y0) / NAV.cs); return i < 0 || j < 0 || i >= NAV.nx || j >= NAV.ny ? -1 : j * NAV.nx + i; };
@@ -107,17 +123,19 @@ function findPath(ax: number, ay: number, bx: number, by: number, pass?: string)
   const goal = nearestOpen(cellOf(bx, by), pass); if (s0 < 0 || goal < 0) return null;
   const N = navCell.length; const gS = new Float32Array(N).fill(1e9), from = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
   const gi = goal % NAV.nx, gj = Math.floor(goal / NAV.nx); const hh = (c: number) => { const di = Math.abs(c % NAV.nx - gi), dj = Math.abs(Math.floor(c / NAV.nx) - gj); return Math.max(di, dj) + .414 * Math.min(di, dj); };
-  const open: number[] = [s0]; const fS = new Float32Array(N).fill(1e9); gS[s0] = 0; fS[s0] = hh(s0);
+  const fS = new Float32Array(N).fill(1e9); gS[s0] = 0; fS[s0] = hh(s0);
+  const heap: number[] = [s0];
+  const push = (v: number) => { heap.push(v); let i = heap.length - 1; while (i > 0) { const pI = (i - 1) >> 1; if (fS[heap[pI]] <= fS[heap[i]]) break; [heap[pI], heap[i]] = [heap[i], heap[pI]]; i = pI; } };
+  const pop = () => { const top = heap[0], last = heap.pop()!; if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && fS[heap[l]] < fS[heap[m]]) m = l; if (r < heap.length && fS[heap[r]] < fS[heap[m]]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
   let found = false, it = 0;
-  while (open.length && it++ < 20000) {
-    let bi = 0; for (let k = 1; k < open.length; k++) if (fS[open[k]] < fS[open[bi]]) bi = k;
-    const u = open[bi]; open[bi] = open[open.length - 1]; open.pop(); if (u === goal) { found = true; break; } if (closed[u]) continue; closed[u] = 1;
+  while (heap.length && it++ < 80000) {
+    const u = pop(); if (u === goal) { found = true; break; } if (closed[u]) continue; closed[u] = 1;
     const ui = u % NAV.nx, uj = Math.floor(u / NAV.nx);
     for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
       if (!di && !dj) continue; const i = ui + di, j = uj + dj; if (i < 0 || j < 0 || i >= NAV.nx || j >= NAV.ny) continue; const v = j * NAV.nx + i;
       if (closed[v] || !passable(v, pass, esc)) continue;
       if (di && dj && (!passable(uj * NAV.nx + i, pass, esc) || !passable(j * NAV.nx + ui, pass, esc))) continue;
-      const ng = gS[u] + (di && dj ? 1.414 : 1); if (ng < gS[v]) { gS[v] = ng; fS[v] = ng + hh(v); from[v] = u; open.push(v); }
+      const ng = gS[u] + (di && dj ? 1.414 : 1); if (ng < gS[v]) { gS[v] = ng; fS[v] = ng + hh(v); from[v] = u; push(v); }
     }
   }
   if (!found) return null;
@@ -192,7 +210,9 @@ function planDog(d: Dog) {
   if (like && r < .35) { goTo(d, like[0], like[1]); d.mode = prof.style === 'ball' ? 'run' : 'walk'; d.around = like; d.loops = 2 + Math.floor(rnd() * 3); return; }
   if (prof.style === 'quiet') { const q = itemSpot('quiet') ?? itemSpot('bench'); if (q) { goTo(d, q[0], q[1]); d.mode = 'walk'; return; } }
   if (prof.style === 'edge') { for (let i = 0; i < 20; i++) { const a = rnd() * 6.283, rr = 6.4 + rnd() * 2.4; const x = Math.cos(a) * rr, y = .56 + Math.sin(a) * rr; if (free(x, y)) { goTo(d, x, y); break; } } d.mode = 'walk'; return; }
-  { const [x, y] = randomFree(); goTo(d, x, y); } d.mode = prof.style === 'ball' && rnd() < .6 ? 'run' : 'walk';
+  const open = AREAS.filter(a => g.park >= a.lv);
+  if (open.length && rnd() < .25) { const a = open[Math.floor(rnd() * open.length)]; for (let i = 0; i < 20; i++) { const t = rnd() * 6.283, r = Math.sqrt(rnd()) * .8; const x = a.c[0] + Math.cos(t) * a.h[0] * r, y = a.c[1] + Math.sin(t) * a.h[1] * r; if (free(x, y)) { goTo(d, x, y); break; } } }
+  else { const [x, y] = randomFree(); goTo(d, x, y); } d.mode = prof.style === 'ball' && rnd() < .6 ? 'run' : 'walk';
 }
 function arrive(k: DogKey, count = true, inside = false) {
   const [x, y] = inside ? randomFree(0, .56, 7.5) : GATE;
@@ -319,11 +339,12 @@ function moveAll(dt: number, t: number) {
   for (const o of owners.values()) {
     o.phase += dt * (o.mode === 'run' ? 8 : 5);
     const d = dogs.get(o.k);
-    if (o.act === 'leave') { o.mode = 'walk'; if (stuckCheck(o, t)) goTo(o, GATE[0] + .5, GATE[1] - 1); if (step(o, 1.6, dt) && !d) owners.delete(o.k); continue; }
-    if (unlockNudge(o, dt)) continue;
     { const c = cellOf(o.x, o.y);                                          // standing up from a bench: step off it first
       if (o.mode !== 'sit' && o.act !== 'sit' && c >= 0 && navCell[c] > 0 && navLayers[navCell[c]] !== o.pass) {
         const n = nearestOpen(c); if (n >= 0) { const [x, y] = cellXY(n); o.tx = x; o.ty = y; o.wp = []; const esc0 = navCell[c]; const nx = o.x + Math.sign(x - o.x) * Math.min(Math.abs(x - o.x), 1.3 * dt), ny = o.y + Math.sign(y - o.y) * Math.min(Math.abs(y - o.y), 1.3 * dt); const nc = cellOf(nx, ny); if (nc >= 0 && (navCell[nc] === 0 || navCell[nc] === esc0)) { o.x = nx; o.y = ny; } o.mode = 'walk'; continue; } } }
+    if (o.act === 'leave') { o.mode = 'walk'; if (stuckCheck(o, t)) goTo(o, GATE[0] + .5, GATE[1] - 1); if (step(o, 1.6, dt) && !d) owners.delete(o.k); continue; }
+    if (unlockNudge(o, dt)) continue;
+
     if (stuckCheck(o, t) && o.act !== 'sit') { { o.act = 'follow'; o.pass = undefined; o.until = t + 4000; if (d) goTo(o, d.x, d.y); } }
     const dAct = d?.act === 'swim' && d.ph === 1 ? 'swim' : d?.act === 'mud' && d.ph === 1 ? 'mud' : null;
     if (dAct && (o.act === 'follow' || o.act === 'play')) {
@@ -364,7 +385,7 @@ let hits: Hit[] = [];
 function frame(t: number) {
   const dt = Math.min(.1, (t - lastT) / 1000); lastT = t;
   if (t - lastAccrue > 250) { S.accrue(g, now()); lastAccrue = t; }
-  manageVisitors(t); moveAll(dt, t); draw(t); updateHud(t);
+  manageVisitors(t); moveAll(dt, t); clampCam(); draw(t); updateHud(t);
   requestAnimationFrame(frame);
 }
 function drawLayer(name: string, pre = 'L_', alpha = 1) {
@@ -428,6 +449,20 @@ function sectorPath(lv: number) {
   for (let i = N; i >= 0; i--) { const a = (a0 + (a1 - a0) * i / N) * Math.PI / 180; const [X, Y] = W2S(PARK_CENTER.x + Math.cos(a) * INNER_R, PARK_CENTER.y + Math.sin(a) * INNER_R); ctx.lineTo(X, Y); }
   ctx.closePath(); return s;
 }
+// kingdom areas: shaded with a lock until the main park reaches their level, then a name sign
+function drawAreas() {
+  for (const a of AREAS) {
+    const locked = g.park < a.lv;
+    if (locked) { ctx.save(); ctx.beginPath(); for (let i = 0; i <= 40; i++) { const t = i / 40 * 6.283; const [X, Y] = W2S(a.c[0] + Math.cos(t) * a.h[0] * .97, a.c[1] + Math.sin(t) * a.h[1] * .97); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }
+      ctx.closePath(); ctx.fillStyle = 'rgba(38,58,34,.42)'; ctx.fill(); ctx.setLineDash([8, 7]); ctx.strokeStyle = 'rgba(255,252,240,.85)'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore(); }
+    const [X, Y] = W2S(a.c[0], a.c[1]); if (X < -200 || X > VW + 200 || Y < -60 || Y > VH + 60) continue;
+    const label = locked ? `🔒 ${a.name} · สนาม Lv.${a.lv}` : a.name;
+    ctx.font = '600 13px -apple-system,sans-serif'; const tw = ctx.measureText(label).width + 22;
+    ctx.fillStyle = 'rgba(255,255,255,.93)'; ctx.beginPath(); ctx.roundRect(X - tw / 2, Y - 15, tw, 30, 15); ctx.fill();
+    ctx.fillStyle = '#5A5870'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, X, Y + 1);
+    if (locked) hits.push({ kind: 'expand', id: String(a.lv), x: X - tw / 2, y: Y - 15, w: tw, h: 30 });
+  }
+}
 // locked slices: drawn once into a base-image-sized canvas (quarter scale), clipped by the lawn mask so trees in front stay bright
 let shadeCv: HTMLCanvasElement | null = null, shadeFor = -1;
 function drawLockShade() {
@@ -450,7 +485,12 @@ function drawLockShade() {
 function draw(t: number) {
   hits = []; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.fillStyle = '#4E7044'; ctx.fillRect(0, 0, VW, VH);
+  if (KING) for (let j = 0; j * 1024 < KING.res[1]; j++) for (let i = 0; i * 1024 < KING.res[0]; i++) {
+    const im = IMG[`K_${j}_${i}`]; if (!im?.width) continue; const [X, Y] = SC(KOFF[0] + i * 1024 * KSC, KOFF[1] + j * 1024 * KSC); const w = im.width * KSC * cam.s, h = im.height * KSC * cam.s;
+    if (X > VW || Y > VH || X + w < 0 || Y + h < 0) continue; ctx.drawImage(im, X, Y, w + .5, h + .5);
+  }
   const base = IMG.base; if (base?.width) { const [X, Y] = SC(0, 0); ctx.drawImage(base, X, Y, 2736 * cam.s, 3816 * cam.s); }
+  drawAreas();
   // locked slices: shaded with a dashed fence and the level that opens them
   drawLockShade();
   for (const s of SECTORS) {
@@ -642,7 +682,7 @@ function openStory() {
 function act(a: string) {
   let err: string | null = null; const t = now();
   if (a === 'build') { err = S.buildCafe(g, t); if (!err) { sfxUpgrade(); toast('สร้างรถเข็นคาเฟ่แล้ว · เจ้าของแวะซื้อกาแฟ'); const m = META.layers.cart; dust(m.wx, m.wy); } }
-  else if (a === 'expand') { if (sheetKind !== 'expand' && sheetKind !== 'zone:park' && S.canExpand(g)) return openSheet('expand'); err = S.expand(g, t); if (!err) { sfxUpgrade(); toast(`สนาม Lv.${g.park} · ${PARK_UNLOCK[g.park].split(' · ')[0]} เปิดแล้ว`); const s = SECTORS.find(q => q.lv === g.park); if (s) { let a1 = s.a1; if (a1 <= s.a0) a1 += 360; const am = (s.a0 + a1) / 2 * Math.PI / 180; focusWorld(Math.cos(am) * 12, .56 + Math.sin(am) * 12); dust(Math.cos(am) * 12, .56 + Math.sin(am) * 12); } } }
+  else if (a === 'expand') { if (sheetKind !== 'expand' && sheetKind !== 'zone:park' && S.canExpand(g)) return openSheet('expand'); err = S.expand(g, t); if (!err) { sfxUpgrade(); toast(`สนาม Lv.${g.park} · ${PARK_UNLOCK[g.park].split(' · ')[0]} เปิดแล้ว`); const s = SECTORS.find(q => q.lv === g.park); if (s) { let a1 = s.a1; if (a1 <= s.a0) a1 += 360; const am = (s.a0 + a1) / 2 * Math.PI / 180; focusWorld(Math.cos(am) * 12, .56 + Math.sin(am) * 12); dust(Math.cos(am) * 12, .56 + Math.sin(am) * 12);  } const ar = AREAS.find(q => q.lv === g.park); if (ar) { focusWorld(ar.c[0], ar.c[1]); dust(ar.c[0], ar.c[1]); toast(`${ar.name} เปิดแล้ว · หมาเดินไปเที่ยวได้`); } } }
   else if (a.startsWith('zone:')) { zoneSel = a.slice(5) as ZoneKey; return openSheet(a); }
   else if (a.startsWith('up:')) { const k = a.slice(3); err = S.upgrade(g, k, t); if (!err) { sfxUpgrade(); const it = S.item(k); toast(`${it.name} Lv.${g.lv[k]} · รายได้ +${rate(S.totalRate(g))}/นาที`); const p = placed().find(q => q.key === k); if (p) { const m = META.layers[p.layer]; dust(m.wx, m.wy); } } }
   else if (a.startsWith('claim:')) { const id = a.slice(6); err = S.claimTodo(g, id); if (!err) { sfxCoin(); toast(`รับรางวัล ${fmt(TODOS.find(x => x.id === id)!.reward)}`); } }
@@ -701,7 +741,8 @@ $('#coin-park').onclick = () => collectCoin('park'); $('#coin-cafe').onclick = (
 $('#b-zone').onclick = () => openSheet('zones'); $('#b-dogs').onclick = () => openSheet('dogs'); $('#b-todo').onclick = () => openSheet('todo'); $('#b-deco').onclick = () => { zoneSel = 'park'; openSheet('zone:park'); };
 $('#s-todo').onclick = () => openSheet('todo'); $('#s-story').onclick = () => openStory(); $('#s-review').onclick = () => openSheet('todo');
 const LAND = () => VW > VH;
-const homeS = () => DESK() ? sMin() * 1.05 : LAND() ? Math.max(sMin(), Math.min(.42, VH / 1400)) : .42;
+const parkFit = () => Math.max(VW / 2736, VH / 3816) * 1.02;
+const homeS = () => DESK() ? parkFit() * 1.05 : LAND() ? Math.max(parkFit(), Math.min(.42, VH / 1400)) : .42;
 $('#b-home').onclick = () => { if (cam.s > sMin() * 1.3) cam.s = sMin(); else cam.s = homeS(); focusWorld(0, -1); };
 $('#scrim').onclick = closeSheet; $('#sheet-close').onclick = closeSheet;
 // any change of window size (rotate, fold/unfold, Split View): resize and redraw in the same tick so the canvas never shows blank
