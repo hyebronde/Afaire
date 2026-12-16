@@ -1229,7 +1229,7 @@ function drawRaceSign(t) {
 const TINTS = [{ n: 'สีดั้งเดิม', c: null }, { n: 'สีช็อกโกแลต', c: [118, 70, 40] }, { n: 'สีครีม', c: [232, 208, 160] }, { n: 'สีเทาเงิน', c: [150, 152, 162] }, { n: 'สีดำ', c: [62, 56, 56] }, { n: 'สีส้มแดง', c: [206, 112, 52] }];
 const HELPER_XP = [0, 10, 25, 45, 70, 100, 140, 190, 250, 320]; // xp needed for Lv.1, 2, 3 ...
 const helperLv = (xp) => HELPER_XP.filter(v => xp >= v).length;
-let myDog = null;
+let myDog = null; // rebuilt when breed or colour changes
 function tintSheet(src, c) {
     const cv2 = document.createElement('canvas');
     cv2.width = src.width;
@@ -1244,11 +1244,14 @@ function tintSheet(src, c) {
             continue;
         const r = p[i], gg = p[i + 1], b = p[i + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
         const l = (mx + mn) / 510, sat = mx ? (mx - mn) / mx : 0;
-        if (l < .16 || l > .97)
-            continue; // eyes, nose, highlights stay
-        const w = Math.min(1, sat * 2.4) * (r >= b ? 1 : .25);
+        if (l < .14)
+            continue; // eyes and nose stay
+        const warm = r >= b;
+        if (!warm && sat > .42)
+            continue; // collars, tongues in cool colours stay
+        const w = !warm ? .85 : sat > .12 ? Math.min(1, sat * 2.4) : (l > .93 ? .55 : .85);
         if (w <= .02)
-            continue; // only warm coloured fur
+            continue; // coloured fur fully, grey/white fur too (lighter)
         const k = Math.min(1.6, l / lc);
         for (let j = 0; j < 3; j++)
             p[i + j] = p[i + j] + (Math.min(255, c[j] * k) - p[i + j]) * w;
@@ -1256,6 +1259,7 @@ function tintSheet(src, c) {
     x.putImageData(d, 0, 0);
     return cv2;
 }
+const myDogNow = () => myDog;
 function setupMyDog() {
     if (!g.my || myDog)
         return;
@@ -1330,6 +1334,8 @@ function drawMyDog(t) {
         return;
     hits.push({ kind: 'me', id: 'me', ...r });
     charRects.push({ ...r, wy: m.y });
+    if (m.shine && t < m.shine)
+        sparkle(r, t);
     const ev = evs.find(e => e.id === m.task);
     const label = `${g.my.name}${ev ? (ev.type === 'sick' ? ' 🩹' : ' 💨') : ''}`;
     ctx.save();
@@ -1810,30 +1816,63 @@ function helperHud(t) {
     }
 }
 const esc = (s) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-// adoption: offered once the park reaches Lv.2; the roll is saved so reopening the app shows the same dog
-function adoptCheck() {
-    if (g.my || g.park < 2 || $('#adopt').classList.contains('on') || $('#storywrap').classList.contains('on'))
-        return;
-    if (!g.adoptRoll) {
-        const keys = Object.keys(DOGS);
-        g.adoptRoll = { k: keys[Math.floor(Math.random() * keys.length)], tint: Math.floor(Math.random() * TINTS.length) };
-        save();
-    }
-    const { tint } = g.adoptRoll;
-    const k = g.adoptRoll.k;
-    const im = IMG['S_' + k];
-    if (!im?.width)
-        return;
-    const sheet = tintSheet(im, TINTS[tint].c), m = META.chars[k];
-    const c2 = document.createElement('canvas');
-    c2.width = m.fw;
-    c2.height = m.fh;
-    c2.getContext('2d').drawImage(sheet, 0, 0, m.fw, m.fh, 0, 0, m.fw, m.fh);
-    $('#adopt-img').setAttribute('src', c2.toDataURL());
-    $('#adopt-tags').innerHTML = `<span>${DOGS[k].breed}</span><span>${TINTS[tint].n}</span><span>ชอบ${DOGS[k].likes}</span>`;
+// adoption: offered once the park reaches Lv.2; the player picks breed, colour and name (and can change them later from the dog book)
+const BREEDS = (() => { const seen = new Set(); return Object.keys(DOGS).filter(k => { const b = DOGS[k].breed; if (seen.has(b))
+    return false; seen.add(b); return true; }); })();
+const FRAME_URL = {};
+function frameURL(k, tint) {
+    const key = k + ':' + tint;
+    if (FRAME_URL[key])
+        return FRAME_URL[key];
+    const im = IMG['S_' + k], m = META.chars[k];
+    if (!im?.width || !m)
+        return '';
+    const c = document.createElement('canvas');
+    c.width = m.fw;
+    c.height = m.fh;
+    c.getContext('2d').drawImage(im, 0, 0, m.fw, m.fh, 0, 0, m.fw, m.fh);
+    return FRAME_URL[key] = tintSheet(c, TINTS[tint].c).toDataURL();
+}
+const pick = { k: '', tint: 0 };
+let adoptEdit = false;
+function openAdopt(edit) {
+    adoptEdit = edit;
+    pick.k = g.my?.k ?? BREEDS[Math.floor(Math.random() * BREEDS.length)];
+    pick.tint = g.my?.tint ?? 0;
+    $('#adopt-name').value = g.my?.name ?? '';
+    $('#adopt h3').textContent = edit ? '🐶 แก้ไขหมาของฉัน' : '🎉 รับเลี้ยงหมาของคุณ';
+    $('#adopt-go').textContent = edit ? 'บันทึก' : 'รับเลี้ยง 🐾';
+    $('#adopt .x').style.display = edit ? '' : 'none';
+    renderAdopt();
     $('#adopt').classList.add('on');
 }
+function renderAdopt() {
+    const k = pick.k;
+    $('#adopt-img').setAttribute('src', frameURL(k, pick.tint));
+    $('#adopt-tags').innerHTML = `<span>${DOGS[k].breed}</span><span>${TINTS[pick.tint].n}</span><span>ชอบ${DOGS[k].likes}</span>`;
+    $('#adopt-breeds').innerHTML = BREEDS.map(b => `<button class="${b === pick.k ? 'on' : ''}" data-k="${b}"><img src="${frameURL(b, pick.tint)}" alt=""><small>${DOGS[b].breed}</small></button>`).join('');
+    $('#adopt-tints').innerHTML = TINTS.map((t, i) => `<button class="${i === pick.tint ? 'on' : ''}" data-t="${i}"><i style="background:${t.c ? `rgb(${t.c.join(',')})` : 'conic-gradient(#E8B36A 0 33%,#FFF 0 66%,#6B4A35 0)'}"></i>${t.n.replace('สี', '')}</button>`).join('');
+    const on = $('#adopt-breeds .on');
+    if (on)
+        on.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+function adoptCheck() { if (!g.my && g.park >= 2 && !$('#adopt').classList.contains('on') && !$('#storywrap').classList.contains('on'))
+    openAdopt(false); }
 function bindAdopt() {
+    $('#adopt').addEventListener('click', e => {
+        const t = e.target;
+        const b = t.closest('[data-k]'), c = t.closest('[data-t]');
+        if (b) {
+            pick.k = b.dataset.k;
+            renderAdopt();
+        }
+        else if (c) {
+            pick.tint = +c.dataset.t;
+            renderAdopt();
+        }
+        else if (t.closest('.x'))
+            $('#adopt').classList.remove('on');
+    });
     $('#adopt-go').addEventListener('click', () => {
         const name = $('#adopt-name').value.trim().slice(0, 12);
         if (!name) {
@@ -1841,18 +1880,35 @@ function bindAdopt() {
             toast('ตั้งชื่อน้องก่อนนะ');
             return;
         }
-        const r = g.adoptRoll;
-        g.my = { k: r.k, tint: r.tint, name, xp: 0, lv: 1 };
+        const was = myDog ? [myDog.x, myDog.y] : null;
+        if (g.my) {
+            g.my.k = pick.k;
+            g.my.tint = pick.tint;
+            g.my.name = name;
+        }
+        else
+            g.my = { k: pick.k, tint: pick.tint, name, xp: 0, lv: 1 };
         g.adoptRoll = undefined;
         save();
         $('#adopt').classList.remove('on');
+        myDog = null;
         setupMyDog();
-        if (myDog) {
-            focusWorld(myDog.x, myDog.y);
-            myDog.shine = performance.now() + 2500;
+        const nd = myDogNow();
+        if (nd && was) {
+            [nd.x, nd.y] = was;
+            nd.tx = nd.x;
+            nd.ty = nd.y;
         }
-        toast(`${name} มาอยู่ที่สวนแล้ว! คอยแตะงานด่วนให้${name}ไปช่วย`);
-        nextEv = performance.now() + 25000;
+        if (nd) {
+            focusWorld(nd.x, nd.y);
+            nd.shine = performance.now() + 2500;
+        }
+        if (adoptEdit)
+            toast(`บันทึกแล้ว · ${name}`);
+        else {
+            toast(`${name} มาอยู่ที่สวนแล้ว! คอยแตะงานด่วนให้${name}ไปช่วย`);
+            nextEv = performance.now() + 25000;
+        }
     });
 }
 let lastAdopt = 0;
@@ -2563,7 +2619,8 @@ function todoSheet() {
 }
 function dogsSheet() {
     const av = S.dogsAvailable(g);
-    return `<h3>หมาในสวน</h3><div class="sub">มาแล้ว ${av.length}/${DOG_ORDER.length} ตัว · ขยายสนามแล้วหมาใหม่จะมาเที่ยว</div>` + Object.keys(DOGS).map(k => {
+    const mine = g.my ? `<div class="it mine"><div class="ic dogic"><img src="${frameURL(g.my.k, g.my.tint)}"></div><div class="t"><b>${esc(g.my.name)} <span class="muted">· หมาของฉัน</span></b>${DOGS[g.my.k].breed} · ${TINTS[g.my.tint].n} · ผู้ช่วย Lv.${g.my.lv}</div><button class="btn g" data-act="my-edit">แก้ไข</button></div>` : '';
+    return `<h3>หมาในสวน</h3><div class="sub">มาแล้ว ${av.length}/${DOG_ORDER.length} ตัว · ขยายสนามแล้วหมาใหม่จะมาเที่ยว</div>` + mine + Object.keys(DOGS).map(k => {
         const d = DOGS[k];
         const open = av.includes(k);
         const here = dogs.has(k);
@@ -2590,6 +2647,11 @@ function openStory() {
 }
 // ---------- actions
 function act(a) {
+    if (a === 'my-edit') {
+        closeSheet();
+        openAdopt(true);
+        return;
+    }
     let err = null;
     const t = now();
     if (a === 'build') {
@@ -3028,7 +3090,7 @@ function simCheck(sec) {
     }
     return { lockedSamples: locked, maxInObjectSec: +(maxIn / 1000).toFixed(1), whereIn, maxStuckSec: +(maxStill / 1000).toFixed(1), worst, agents: dogs.size + owners.size };
 }
-window.__game = { hitsNow: () => hits, w2s: (x, y) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v) { nextEv = v; }, dragTest: (k, x, y) => { const ev = evs.find(e => e.a === k); if (!ev)
+window.__game = { frameURL, hitsNow: () => hits, w2s: (x, y) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v) { nextEv = v; }, dragTest: (k, x, y) => { const ev = evs.find(e => e.a === k); if (!ev)
         return; dragEv = ev.id; const d = dogs.get(ev.a); d.x = x; d.y = y; dragEnd(); }, raceTick, SEATS, get race() { return race; }, set nextRace(v) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator)
     navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => { });
