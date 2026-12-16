@@ -14,7 +14,7 @@ ok('save/reload keeps everything; old v2 save starts fresh', () => {
 });
 ok('expanding the park: cost, money check, +฿10/min, +1 dog, items unlock', () => {
   const g = S.newGame(T0); assert.match(S.expand(g, T0), /เงินไม่พอ/); assert.match(S.canUpgrade(g, 'seats'), /ปลดล็อก/);
-  g.money = 3000; assert.equal(S.expand(g, T0), null); assert.equal(g.park, 2); assert.equal(g.money, 0); assert.equal(S.totalRate(g), 30); assert.equal(S.capacity(g), 4);
+  g.money = 2400; assert.equal(S.expand(g, T0), null); assert.equal(g.park, 2); assert.equal(g.money, 0); assert.equal(S.totalRate(g), 30); assert.equal(S.capacity(g), 4);
   g.money = 99999; assert.equal(S.canUpgrade(g, 'seats'), null); assert.match(S.canUpgrade(g, 'pool'), /Lv\.6/);
 });
 ok('park stops at Lv.12', () => { const g = S.newGame(T0); g.money = 1e9; for (let i = 0; i < 15; i++) S.expand(g, T0); assert.equal(g.park, 12); assert.match(S.canExpand(g), /ใหญ่สุด/); });

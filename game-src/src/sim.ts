@@ -1,5 +1,5 @@
 // Paw Parku — idle simulation (pure, no DOM). Time is real minutes.
-import { BASE_SAT, CAFE_BUILD, DAILY, DAILY_BONUS_MIN, DOGS, DOG_ORDER, DogKey, ITEMS, ItemDef, OFFLINE_CAP_MIN, PARK_COST, PARK_MAX, SAVE_VERSION, START_MONEY, STORIES, STORY_SAT, TODOS, ZoneKey } from './data.js';
+import { BASE_SAT, CAFE_BUILD, PRICE, DAILY, DAILY_BONUS_MIN, DOGS, DOG_ORDER, DogKey, ITEMS, ItemDef, OFFLINE_CAP_MIN, PARK_COST, PARK_MAX, SAVE_VERSION, START_MONEY, STORIES, STORY_SAT, TODOS, ZoneKey } from './data.js';
 
 export interface Daily { day: string; ids: string[]; prog: Record<string, number>; claimed: string[]; bonus: boolean }
 export interface Game {
@@ -10,7 +10,7 @@ export interface Game {
   story: { idx: number; ep: number; readyAt: number };  // idx = STORIES index in progress (== length when all done)
   satBonus: number; daily: Daily;
   wins?: Record<string, number>;                        // race wins per dog
-  my?: { k: string; tint: number; name: string; xp: number; lv: number };   // the player's own dog (helper)
+  my?: { k: string; tint: number; name: string; xp: number; lv: number; collar?: { c: string; p: string; t: string }; own?: string[] };   // the player's own dog (helper), its collar and bought collar parts
   adoptRoll?: { k: string; tint: number };              // the dog offered for adoption, kept until adopted
 }
 
@@ -30,7 +30,7 @@ export function newGame(now: number): Game {
 
 export const item = (k: string) => ITEMS.find(i => i.key === k)!;
 export function itemIncome(it: ItemDef, L: number) { return L <= 0 ? 0 : it.base + it.per * (L - 1); }
-export function itemCost(it: ItemDef, L: number) { return Math.round(it.cost0 * Math.pow(1.7, Math.max(0, L - (it.startLv ? 1 : 0))) / 10) * 10; }
+export function itemCost(it: ItemDef, L: number) { return Math.round(it.cost0 * PRICE * Math.pow(1.7, Math.max(0, L - (it.startLv ? 1 : 0))) / 10) * 10; }
 export function zoneItems(z: ZoneKey) { return ITEMS.filter(i => i.zone === z); }
 export function zoneLevel(g: Game, z: ZoneKey) { if (z === 'cafe' && !g.cafe) return 0; return zoneItems(z).reduce((s, i) => s + g.lv[i.key], 0); }
 export function satisfaction(g: Game) {

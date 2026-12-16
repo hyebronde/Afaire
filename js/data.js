@@ -1,13 +1,14 @@
 // Paw Parku — game tables (v3: the park grows in 8 levels, Blender clay art)
 export const SAVE_KEY = 'pawparku.save';
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4; // 4: everyone restarts (Dec 2026 price cut)
 export const START_MONEY = 1500;
 export const OFFLINE_CAP_MIN = 8 * 60; // coins pile up for at most 8 hours
-export const CAFE_BUILD = 700;
+export const PRICE = .8; // every price is 20% below the original table
+export const CAFE_BUILD = Math.round(700 * PRICE / 10) * 10;
 export const BASE_SAT = 45;
 // ---- park levels: each level opens one more slice of the outer lawn
 export const PARK_MAX = 12;
-export const PARK_COST = [0, 0, 3000, 7000, 14000, 24000, 38000, 58000, 90000, 140000, 210000, 320000, 480000]; // index = level to reach
+export const PARK_COST = [0, 0, 3000, 7000, 14000, 24000, 38000, 58000, 90000, 140000, 210000, 320000, 480000].map(c => Math.round(c * PRICE / 10) * 10); // index = level to reach
 export const PARK_CENTER = { x: 0, y: .56 };
 export const INNER_R = 8.6, OUTER_R = 16.4;
 // angle ranges in degrees, counter-clockwise from +x (east); a1 may be below a0 for a slice that crosses east

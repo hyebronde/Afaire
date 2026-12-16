@@ -1,5 +1,5 @@
 // Paw Parku — idle simulation (pure, no DOM). Time is real minutes.
-import { BASE_SAT, CAFE_BUILD, DAILY, DAILY_BONUS_MIN, DOGS, DOG_ORDER, ITEMS, OFFLINE_CAP_MIN, PARK_COST, PARK_MAX, SAVE_VERSION, START_MONEY, STORIES, STORY_SAT, TODOS } from './data.js';
+import { BASE_SAT, CAFE_BUILD, PRICE, DAILY, DAILY_BONUS_MIN, DOGS, DOG_ORDER, ITEMS, OFFLINE_CAP_MIN, PARK_COST, PARK_MAX, SAVE_VERSION, START_MONEY, STORIES, STORY_SAT, TODOS } from './data.js';
 const dayKey = (now) => { const d = new Date(now); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
 function pickDaily(now) {
     const day = dayKey(now);
@@ -25,7 +25,7 @@ export function newGame(now) {
 }
 export const item = (k) => ITEMS.find(i => i.key === k);
 export function itemIncome(it, L) { return L <= 0 ? 0 : it.base + it.per * (L - 1); }
-export function itemCost(it, L) { return Math.round(it.cost0 * Math.pow(1.7, Math.max(0, L - (it.startLv ? 1 : 0))) / 10) * 10; }
+export function itemCost(it, L) { return Math.round(it.cost0 * PRICE * Math.pow(1.7, Math.max(0, L - (it.startLv ? 1 : 0))) / 10) * 10; }
 export function zoneItems(z) { return ITEMS.filter(i => i.zone === z); }
 export function zoneLevel(g, z) { if (z === 'cafe' && !g.cafe)
     return 0; return zoneItems(z).reduce((s, i) => s + g.lv[i.key], 0); }

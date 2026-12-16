@@ -7,6 +7,8 @@ async def run(p,w,h,tag):
     await pg.goto(URL); await pg.evaluate('localStorage.clear()'); await pg.reload(); await pg.wait_for_selector('body.ready'); await pg.wait_for_timeout(2500)
     shot=lambda n: pg.screenshot(path=f'/home/claude/preview/idle_{tag}_{n}.png')
     await shot('1start')
+    await pg.wait_for_selector('#adopt.on'); await pg.fill('#adopt-name','โมจิ'); await pg.click('#adopt-go'); await pg.wait_for_timeout(500)   # everyone adopts a dog first
+    assert await pg.evaluate('!!__game.g.my')
     await pg.evaluate('__game.g.last -= 10*60000'); await pg.wait_for_timeout(600)
     await pg.click('#coin-park',force=True); await pg.wait_for_timeout(300)
     m=await pg.evaluate('__game.g.money'); assert m>=1700, m

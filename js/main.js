@@ -1268,7 +1268,7 @@ function setupMyDog() {
     if (!im?.width || !META.chars[base])
         return;
     META.chars.me = META.chars[base];
-    IMG.S_me = tintSheet(im, TINTS[g.my.tint]?.c ?? null);
+    IMG.S_me = mySheet(base, g.my.tint, myCollar());
     const [x, y] = randomFree();
     myDog = { k: 'me', x, y, tx: x, ty: y, mode: 'walk', pose: 'stand', wait: 1, flip: false, phase: 0, since: 0, loops: 0 };
 }
@@ -1808,7 +1808,7 @@ function helperHud(t) {
     else {
         const lv = g.my.lv, lo = HELPER_XP[lv - 1] ?? 0, hi = HELPER_XP[lv] ?? lo + 100;
         const pct = Math.min(100, (g.my.xp - lo) / (hi - lo) * 100);
-        h = `<span>🐶 ${esc(g.my.name)} · ผู้ช่วย Lv.${lv} · ⭐ ${g.my.xp}/${hi}</span><i class="bar"><b style="width:${pct}%"></b></i>`;
+        h = `<span>🐶 ${esc(g.my.name)} · Lv.${lv} · ⭐ ${g.my.xp}/${hi}</span><i class="bar"><b style="width:${pct}%"></b></i><em>แต่ง ›</em>`;
     }
     if (el2.dataset.h !== h) {
         el2.innerHTML = h;
@@ -1852,11 +1852,10 @@ function renderAdopt() {
     $('#adopt-tags').innerHTML = `<span>${DOGS[k].breed}</span><span>${TINTS[pick.tint].n}</span><span>ชอบ${DOGS[k].likes}</span>`;
     $('#adopt-breeds').innerHTML = BREEDS.map(b => `<button class="${b === pick.k ? 'on' : ''}" data-k="${b}"><img src="${frameURL(b, pick.tint)}" alt=""><small>${DOGS[b].breed}</small></button>`).join('');
     $('#adopt-tints').innerHTML = TINTS.map((t, i) => `<button class="${i === pick.tint ? 'on' : ''}" data-t="${i}"><i style="background:${t.c ? `rgb(${t.c.join(',')})` : 'conic-gradient(#E8B36A 0 33%,#FFF 0 66%,#6B4A35 0)'}"></i>${t.n.replace('สี', '')}</button>`).join('');
-    const on = $('#adopt-breeds .on');
-    if (on)
-        on.scrollIntoView({ block: 'nearest', inline: 'center' });
+    requestAnimationFrame(() => { const on = $('#adopt-breeds .on'), row = $('#adopt-breeds'); if (on)
+        row.scrollLeft = on.offsetLeft - row.clientWidth / 2 + on.clientWidth / 2; });
 }
-function adoptCheck() { if (!g.my && g.park >= 2 && !$('#adopt').classList.contains('on') && !$('#storywrap').classList.contains('on'))
+function adoptCheck() { if (!g.my && !$('#adopt').classList.contains('on') && !$('#storywrap').classList.contains('on'))
     openAdopt(false); }
 function bindAdopt() {
     $('#adopt').addEventListener('click', e => {
@@ -1910,6 +1909,268 @@ function bindAdopt() {
             nextEv = performance.now() + 25000;
         }
     });
+}
+// ---------- collar for my dog: colour, pattern and a charm, bought with coins, painted onto the sprite along the modelled collar
+const COLLAR_COL = { red: ['แดง', '#D9443A', 0], pink: ['ชมพู', '#EF7FA6', 200], sky: ['ฟ้า', '#4FB3EE', 200], navy: ['น้ำเงิน', '#2F4FA8', 200], green: ['เขียว', '#3FA45A', 200], yellow: ['เหลือง', '#F2C230', 200], purple: ['ม่วง', '#8A62D6', 200], black: ['ดำ', '#2B2626', 200] };
+const COLLAR_PAT = { plain: ['เรียบ', 0], stripe: ['ลายทาง', 600], dots: ['ลายจุด', 600], duo: ['สองสี', 900] };
+const COLLAR_TAG = { none: ['ไม่มีจี้', 0, ''], gold: ['จี้กลมทอง', 1000, '#F2C230'], bone: ['จี้กระดูก', 1500, '#DDE2EA'], heart: ['จี้หัวใจ', 1500, '#F06292'], star: ['จี้ดาว', 2000, '#FFD54A'] };
+const myCollar = () => g.my?.collar ?? { c: 'red', p: 'plain', t: 'none' };
+const owns = (id) => !!g.my && (id.endsWith(':red') || id.endsWith(':plain') || id.endsWith(':none') || (g.my.own ?? []).includes(id));
+const hexRGB = (h) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+let cmWait = false;
+function paintCollar(sheet, base, col) {
+    const cm = IMG['CM_' + base], m = META.chars[base];
+    if (!cm?.width || !m)
+        return false;
+    const W = sheet.width, H = sheet.height, x = sheet.getContext('2d');
+    const mc = document.createElement('canvas');
+    mc.width = W;
+    mc.height = H;
+    const mx = mc.getContext('2d');
+    mx.drawImage(cm, 0, 0, W, H);
+    const M = mx.getImageData(0, 0, W, H).data, d = x.getImageData(0, 0, W, H), p = d.data;
+    const c1 = hexRGB(COLLAR_COL[col.c]?.[1] ?? '#D9443A'), c2 = [250, 248, 242];
+    const r = m.fw > 120 ? 2 : 1, si = Math.max(0, m.frames.indexOf('stand'));
+    let standMaxX = 0;
+    for (let y = 0; y < H; y++)
+        for (let xx = 0; xx < m.fw; xx++)
+            if (M[(y * W + si * m.fw + xx) * 4] > 127)
+                standMaxX = Math.max(standMaxX, xx);
+    const tags = [];
+    m.frames.forEach((f, i) => {
+        const ox = i * m.fw, toy = f.startsWith('toy');
+        let by = -1, bx = 0, cy = 0, n = 0;
+        const on = (xx, y) => xx >= 0 && xx < m.fw && y >= 0 && y < H && M[(y * W + ox + xx) * 4] > 127 && !(toy && xx > standMaxX + 3);
+        for (let y = 0; y < H; y++)
+            for (let xx = 0; xx < m.fw; xx++)
+                if (on(xx, y)) {
+                    cy += y;
+                    n++;
+                    if (y > by) {
+                        by = y;
+                        bx = xx;
+                    }
+                }
+        if (!n)
+            return;
+        cy /= n;
+        for (let y = 0; y < H; y++)
+            for (let xx = 0; xx < m.fw; xx++) {
+                let hit = false, core = on(xx, y);
+                for (let dy = -r; dy <= r && !hit; dy++)
+                    for (let dx = -r; dx <= r && !hit; dx++)
+                        if (dx * dx + dy * dy <= r * r + 1 && on(xx + dx, y + dy))
+                            hit = true;
+                if (!hit)
+                    continue;
+                const k = (y * W + ox + xx) * 4;
+                if (p[k + 3] < 40 && !core)
+                    continue;
+                const u = xx + y; // runs across the band, good enough at this size
+                const alt = col.p === 'stripe' ? Math.floor(u / 3) % 2 === 1 : col.p === 'dots' ? (xx % 4 === 1 && y % 4 === 1) : col.p === 'duo' ? y < cy : false;
+                const c = alt ? c2 : c1, sh = core ? 1 : .8;
+                p[k] = c[0] * sh;
+                p[k + 1] = c[1] * sh;
+                p[k + 2] = c[2] * sh;
+                p[k + 3] = 255;
+            }
+        if (col.t !== 'none' && by >= 0)
+            tags.push([ox + bx, by]);
+    });
+    x.putImageData(d, 0, 0);
+    const tc = COLLAR_TAG[col.t]?.[2];
+    if (tc) {
+        const tr = Math.max(2, Math.round(m.fw / 42));
+        for (const [tx, ty] of tags) {
+            x.fillStyle = tc;
+            x.strokeStyle = 'rgba(60,40,20,.55)';
+            x.lineWidth = 1;
+            x.beginPath();
+            x.arc(tx, ty + tr + 1, tr, 0, 6.283);
+            x.fill();
+            x.stroke();
+            x.fillStyle = 'rgba(255,255,255,.7)';
+            x.fillRect(tx - tr * .45, ty + tr * .55, Math.max(1, tr * .5), Math.max(1, tr * .5));
+        }
+    }
+    return true;
+}
+function mySheet(base, tint, col) {
+    const im = IMG['S_' + base];
+    const sh = tintSheet(im, TINTS[tint]?.c ?? null);
+    if (!paintCollar(sh, base, col) && !IMG['CM_' + base] && !cmWait) {
+        cmWait = true;
+        load('CM_' + base, `g3/CM_${base}.png`).then(() => { cmWait = false; myDog = null; mdRender(); });
+    }
+    return sh;
+}
+// the "my dog" window
+let mdTry = null;
+function openMyDog() { if (!g.my)
+    return; mdTry = { ...myCollar() }; mdRender(); $('#mydog').classList.add('on'); }
+function mdRender() {
+    if (!g.my || !$('#mydog').classList.contains('on') && mdTry === null)
+        return;
+    const t = mdTry ?? myCollar();
+    const k = g.my.k, m = META.chars[k];
+    if (!m)
+        return;
+    const sh = mySheet(k, g.my.tint, t);
+    const cv2 = $('#md-pic');
+    cv2.width = m.fw * 2;
+    cv2.height = m.fh * 2;
+    const x = cv2.getContext('2d');
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(sh, 0, 0, m.fw, m.fh, 0, 0, m.fw * 2, m.fh * 2);
+    drawCollarArt($('#md-collar'), t);
+    $('#md-name').textContent = g.my.name;
+    $('#md-sub').textContent = `${DOGS[k].breed} · ${TINTS[g.my.tint].n} · ผู้ช่วย Lv.${g.my.lv} · รายได้สนาม +${S.helperPct(g)}%`;
+    const chip = (grp, id, label, price, sw) => {
+        const own = owns(grp + ':' + id), on = t[grp] === id;
+        return `<button class="${on ? 'on' : ''}" data-md="${grp}:${id}">${sw}${label}${own ? '' : `<small>${fmt(price)}</small>`}</button>`;
+    };
+    $('#md-col').innerHTML = Object.entries(COLLAR_COL).map(([id, [n, h, pr]]) => chip('c', id, n, pr, `<i style="background:${h}"></i>`)).join('');
+    $('#md-pat').innerHTML = Object.entries(COLLAR_PAT).map(([id, [n, pr]]) => chip('p', id, n, pr, '')).join('');
+    $('#md-tag').innerHTML = Object.entries(COLLAR_TAG).map(([id, [n, pr, h]]) => chip('t', id, n, pr, h ? `<i style="background:${h}"></i>` : '')).join('');
+    const need = ['c', 'p', 't'].filter(gk => !owns(gk + ':' + t[gk]));
+    const cost = need.reduce((s, gk) => s + (gk === 'c' ? COLLAR_COL[t.c][2] : gk === 'p' ? COLLAR_PAT[t.p][1] : COLLAR_TAG[t.t][1]), 0);
+    const same = JSON.stringify(t) === JSON.stringify(myCollar());
+    const b = $('#md-go');
+    b.textContent = same ? 'ใส่อยู่' : cost ? `ซื้อแล้วใส่ ${fmt(cost)}` : 'ใส่ปลอกคอนี้';
+    b.disabled = same;
+    b.dataset.dim = cost > g.money ? '1' : '';
+    if (!b.dataset.dim)
+        delete b.dataset.dim;
+    $('#md-money').textContent = `มีอยู่ ${fmt(g.money)}`;
+}
+function drawCollarArt(c, t) {
+    const W = 300, H = 110;
+    c.width = W * 2;
+    c.height = H * 2;
+    const x = c.getContext('2d');
+    x.scale(2, 2);
+    x.clearRect(0, 0, W, H);
+    const col = COLLAR_COL[t.c][1];
+    x.save();
+    x.beginPath();
+    x.ellipse(W / 2, 18, 120, 46, 0, .12 * Math.PI, .88 * Math.PI);
+    x.lineWidth = 20;
+    x.strokeStyle = col;
+    x.lineCap = 'round';
+    x.stroke();
+    x.clip(new Path2D(`M0 0H${W}V${H}H0Z`));
+    x.restore();
+    // pattern drawn along the band
+    for (let i = 0; i <= 40; i++) {
+        const a = (.12 + .76 * i / 40) * Math.PI, px = W / 2 + Math.cos(a) * 120, py = 18 + Math.sin(a) * 46;
+        if (t.p === 'stripe' && i % 4 < 2) {
+            x.fillStyle = '#FAF8F2';
+            x.beginPath();
+            x.arc(px, py, 5.5, 0, 6.283);
+            x.fill();
+        }
+        if (t.p === 'dots' && i % 4 === 0) {
+            x.fillStyle = '#FAF8F2';
+            x.beginPath();
+            x.arc(px, py, 3.2, 0, 6.283);
+            x.fill();
+        }
+        if (t.p === 'duo') {
+            x.fillStyle = '#FAF8F2';
+            x.beginPath();
+            x.arc(px + Math.cos(a) * 5, py - 5, 3.5, 0, 6.283);
+            x.fill();
+        }
+    }
+    const tg = COLLAR_TAG[t.t];
+    if (tg[2]) {
+        const tx = W / 2, ty = 18 + 46 + 22;
+        x.strokeStyle = '#B99A55';
+        x.lineWidth = 2;
+        x.beginPath();
+        x.moveTo(tx, ty - 22);
+        x.lineTo(tx, ty - 12);
+        x.stroke();
+        x.fillStyle = tg[2];
+        x.beginPath();
+        if (t.t === 'heart') {
+            x.moveTo(tx, ty + 12);
+            x.bezierCurveTo(tx - 18, ty, tx - 12, ty - 14, tx, ty - 6);
+            x.bezierCurveTo(tx + 12, ty - 14, tx + 18, ty, tx, ty + 12);
+        }
+        else if (t.t === 'star') {
+            for (let i = 0; i < 10; i++) {
+                const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? 6 : 14;
+                x.lineTo(tx + Math.cos(a) * rr, ty + Math.sin(a) * rr);
+            }
+            x.closePath();
+        }
+        else if (t.t === 'bone') {
+            x.roundRect(tx - 12, ty - 4, 24, 8, 4);
+            for (const [sx, sy] of [[-12, -4], [-12, 4], [12, -4], [12, 4]])
+                x.moveTo(tx + sx + 5, ty + sy), x.arc(tx + sx, ty + sy, 5, 0, 6.283);
+        }
+        else
+            x.arc(tx, ty, 12, 0, 6.283);
+        x.fill();
+        x.strokeStyle = 'rgba(90,60,20,.4)';
+        x.lineWidth = 1.5;
+        x.stroke();
+        if (t.t === 'gold') {
+            x.fillStyle = '#7A5A1A';
+            x.font = '700 9px -apple-system,sans-serif';
+            x.textAlign = 'center';
+            x.textBaseline = 'middle';
+            x.fillText(g.my.name.slice(0, 4), tx, ty + 1);
+        }
+    }
+}
+function bindMyDog() {
+    $('#mydog').addEventListener('click', e => {
+        const t = e.target;
+        const b = t.closest('[data-md]');
+        if (b && mdTry) {
+            const [gk, id] = b.dataset.md.split(':');
+            mdTry[gk] = id;
+            mdRender();
+            return;
+        }
+        if (t.closest('.x')) {
+            $('#mydog').classList.remove('on');
+            mdTry = null;
+            return;
+        }
+        if (t.closest('#md-edit')) {
+            $('#mydog').classList.remove('on');
+            mdTry = null;
+            openAdopt(true);
+            return;
+        }
+    });
+    $('#md-go').addEventListener('click', () => {
+        if (!g.my || !mdTry)
+            return;
+        const t = mdTry;
+        const need = ['c', 'p', 't'].filter(gk => !owns(gk + ':' + t[gk]));
+        const cost = need.reduce((s, gk) => s + (gk === 'c' ? COLLAR_COL[t.c][2] : gk === 'p' ? COLLAR_PAT[t.p][1] : COLLAR_TAG[t.t][1]), 0);
+        if (cost > g.money) {
+            toast(`เงินไม่พอ ขาดอีก ${fmt(cost - g.money)}`);
+            return;
+        }
+        g.money -= cost;
+        g.my.own = [...(g.my.own ?? []), ...need.map(gk => gk + ':' + t[gk])];
+        g.my.collar = { ...t };
+        save();
+        myDog && (IMG.S_me = mySheet(g.my.k, g.my.tint, g.my.collar));
+        if (myDog)
+            myDog.shine = performance.now() + 1800;
+        if (cost)
+            sfxCoin();
+        toast(cost ? `ใส่ปลอกคอใหม่แล้ว · ใช้ ${fmt(cost)}` : 'ใส่ปลอกคอแล้ว');
+        mdRender();
+    });
+    $('#helper').addEventListener('click', () => { if (g.my)
+        openMyDog(); });
 }
 let lastAdopt = 0;
 function frame(t) {
@@ -2649,7 +2910,7 @@ function openStory() {
 function act(a) {
     if (a === 'my-edit') {
         closeSheet();
-        openAdopt(true);
+        openMyDog();
         return;
     }
     let err = null;
@@ -2848,9 +3109,7 @@ function tap(x, y) {
         return;
     }
     if (hit.kind === 'me' && g.my) {
-        const lo = HELPER_XP[g.my.lv] ?? g.my.xp;
-        $('#tip').innerHTML = `<b>${esc(g.my.name)}</b> · ${DOGS[g.my.k].breed} · ${TINTS[g.my.tint].n}<br>ผู้ช่วย Lv.${g.my.lv} · ⭐ ${g.my.xp}/${lo}<br><span class="need">รายได้สนาม +${S.helperPct(g)}% · ยิ่งเลเวลสูงยิ่งช่วยได้เร็ว</span>`;
-        $('#tip').classList.add('on');
+        openMyDog();
         return;
     }
     if (hit.kind === 'dog') {
@@ -3047,6 +3306,7 @@ loadAll().then(() => {
             arrive(k, false, true);
     }
     bindAdopt();
+    bindMyDog();
     requestAnimationFrame(t => { lastT = t; frame(t); });
 });
 // test hook: run the walkers for a while without drawing, and report anyone inside an object or a locked area, or stuck in place
