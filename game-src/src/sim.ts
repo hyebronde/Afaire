@@ -11,7 +11,7 @@ export interface Game {
   satBonus: number; daily: Daily;
   wins?: Record<string, number>;                        // race wins per dog
   nb?: { done: string[]; helps: number; lost: number; bonus: boolean };   // newbie missions (only games started after they were added)
-  my?: { k: string; tint: number; name: string; xp: number; lv: number; collar?: { c: string; p: string; t: string }; own?: string[] };   // the player's own dog (helper), its collar and bought collar parts
+  my?: { k: string; tint: number; name: string; xp: number; lv: number; collar?: { c: string; p: string; t: string }; own?: string[]; cups?: number[]; cd?: Record<string, number> };   // the player's own dog (helper), its collar and bought collar parts
   adoptRoll?: { k: string; tint: number };
   apMig?: boolean;                                      // outer areas moved to piece-by-piece buying (older saves got each open area's main piece free)              // the dog offered for adoption, kept until adopted
 }

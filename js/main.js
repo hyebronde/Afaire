@@ -456,6 +456,13 @@ function itemSpot(key) {
     return null;
 }
 function planDog(d) {
+    if (d.tr) {
+        const [sx, sy] = COURSE0[0].a;
+        goTo(d, sx + 1.2 + rnd() * 1.6, sy - 1.6 - rnd() * 1.2);
+        d.mode = 'walk';
+        d.wait = 1 + rnd() * 2;
+        return;
+    } // waiting for a turn in the timed agility run
     const prof = DOGS[d.k];
     const like = prof.likeItem && g.lv[prof.likeItem] ? itemSpot(prof.likeItem) : null;
     const r = rnd();
@@ -508,7 +515,7 @@ function planDog(d) {
                 return;
             }
         }
-        if (a.key === 'agility' && AART.agility && !courseBy && courseAny() && rnd() < .75) {
+        if (a.key === 'agility' && AART.agility && !courseBy && !trial && courseAny() && rnd() < .75) {
             courseBy = d.k;
             d.act = 'course';
             d.ph = 0;
@@ -574,7 +581,7 @@ function arrive(k, count = true, inside = false) {
 function leave(k) {
     const d = dogs.get(k), o = owners.get(k);
     if (d) {
-        if (d.act === 'bath' || d.hidden || d.race || d.ev)
+        if (d.act === 'bath' || d.hidden || d.race || d.ev || d.tr)
             return;
         d.act = undefined;
         d.pass = undefined;
@@ -903,7 +910,26 @@ function startAct(d, t) {
     }
     return false;
 }
-function endAct(d) { d.act = undefined; d.pass = undefined; d.ph = 0; d.mode = 'rest'; d.pose = 'stand'; d.wait = .4; planDog(d); }
+function endAct(d) {
+    if (d === myDog) {
+        d.act = undefined;
+        d.pass = undefined;
+        d.ph = 0;
+        d.mode = 'walk';
+        d.pose = 'stand';
+        d.wait = 1.2;
+        d.hidden = false;
+        d.cz = 0;
+        return;
+    }
+    d.act = undefined;
+    d.pass = undefined;
+    d.ph = 0;
+    d.mode = 'rest';
+    d.pose = 'stand';
+    d.wait = .4;
+    planDog(d);
+}
 // returns true while the activity drives the dog this frame
 function actDog(d, t, dt) {
     const walkPose = () => Math.floor(d.phase) % 2 ? 'walkB' : 'walkA';
@@ -931,6 +957,8 @@ function actDog(d, t, dt) {
                 d.segT = 0;
                 d.pass = 'course';
                 d.wait = .6;
+                d.cs = t + 600;
+                d.ct = undefined;
             }
             else
                 d.pose = walkPose();
@@ -945,7 +973,7 @@ function actDog(d, t, dt) {
             }
             const sg = COURSE[d.seg ?? 0];
             const L = Math.hypot(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]);
-            d.segT = Math.min(1, (d.segT ?? 0) + sg.v * dt / Math.max(L, .1));
+            d.segT = Math.min(1, (d.segT ?? 0) + sg.v * (d.spd ?? 1) * dt / Math.max(L, .1));
             const t2 = d.segT;
             const f = segFx(sg, t2);
             const nx = -(sg.b[1] - sg.a[1]) / L, ny = (sg.b[0] - sg.a[0]) / L;
@@ -969,6 +997,7 @@ function actDog(d, t, dt) {
                     d.cz = 0;
                     d.hidden = false;
                     d.actUntil = t + 2200;
+                    d.ct = (t - (d.cs ?? t)) / 1000;
                 }
             }
             return;
@@ -976,8 +1005,10 @@ function actDog(d, t, dt) {
         if (d.ph === 2) {
             d.pose = Math.floor(t / 300) % 2 ? 'sniff' : 'stand';
             if (t > (d.actUntil ?? 0)) {
-                courseBy = null;
+                if (courseBy === d.k)
+                    courseBy = null;
                 d.pass = undefined;
+                d.spd = undefined;
                 endAct(d);
             }
             return;
@@ -1131,7 +1162,7 @@ function moveAll(dt, t) {
             d.cz = 0;
             d.pass = undefined;
         } // called home mid-run
-    if (courseBy && dogs.get(courseBy)?.act !== 'course') {
+    if (courseBy && courseBy !== 'me' && dogs.get(courseBy)?.act !== 'course') {
         const c = dogs.get(courseBy);
         if (c) {
             c.hidden = false;
@@ -1443,7 +1474,17 @@ let race = null;
 let nextRace = performance.now() + 30000;
 const raceOpen = () => g.park >= AREAS.find(a => a.key === 'race').lv && !!AART.race && own('race', 'arch'); // races start once the finish arch is built
 const onScreen = (x, y) => { const [X, Y] = W2S(x, y); return X > -80 && X < VW + 80 && Y > -80 && Y < VH + 80; };
+const getD = (k) => k === 'me' ? myDog ?? undefined : dogs.get(k);
 function raceRelease(k) {
+    if (k === 'me') {
+        if (myDog) {
+            myDog.race = false;
+            myDog.mode = 'walk';
+            myDog.wp = [];
+            myDog.wait = 1.5;
+        }
+        return;
+    }
     const d = dogs.get(k), o = owners.get(k);
     if (d) {
         d.race = false;
@@ -1459,9 +1500,9 @@ function raceRelease(k) {
 }
 function raceTick(t) {
     if (!race) {
-        if (!raceOpen() || t < nextRace)
+        if (!raceOpen() || t < nextRace || trial)
             return;
-        const pool = [...dogs.values()].filter(d => d.mode !== 'leave' && !d.act && !d.hidden && !d.ev && !d.vip && owners.has(d.k));
+        const pool = [...dogs.values()].filter(d => d.mode !== 'leave' && !d.act && !d.hidden && !d.ev && !d.vip && !d.tr && owners.has(d.k));
         if (pool.length < 3) {
             nextRace = t + 15000;
             return;
@@ -1480,7 +1521,7 @@ function raceTick(t) {
         return;
     }
     const R = race;
-    const ds = R.dogs.map(k => dogs.get(k)).filter(Boolean);
+    const ds = R.dogs.map(getD).filter(Boolean);
     if (R.ph === 'line') {
         const at = (d) => Math.hypot(d.x - (RC.x - BACK), d.y - (RC.y - laneR(R.lane[d.k]))) < .4;
         if (ds.every(at) || t - R.t0 > 35000) {
@@ -1489,7 +1530,9 @@ function raceTick(t) {
                     R.dogs = R.dogs.filter(k => k !== d.k);
                     raceRelease(d.k);
                 }
-            if (R.dogs.length < 2) {
+            if (R.dogs.length < 2 || (R.mine && !R.dogs.includes('me'))) {
+                if (R.mine)
+                    myRaceRefund(R);
                 R.dogs.forEach(raceRelease);
                 race = null;
                 nextRace = t + 30000;
@@ -1505,7 +1548,7 @@ function raceTick(t) {
             R.t0 = t;
             for (const k of R.dogs) {
                 R.q[k] = 0;
-                R.v[k] = 3.2 + rnd() * .9 + (DOGS[k].style === 'ball' ? .4 : 0);
+                R.v[k] = k === 'me' ? mySpeed() : 3.2 + rnd() * .9 + (DOGS[k].style === 'ball' ? .4 : 0) + (R.mine === 'league' ? .45 : 0);
             }
         }
     }
@@ -1514,7 +1557,9 @@ function raceTick(t) {
             R.ph = 'done';
             R.t0 = t;
             const win = R.done[0];
-            if (win) {
+            if (R.mine)
+                myRaceDone('run', R.mine, [...R.done, ...R.dogs.filter(k => !R.done.includes(k))], R.dogs.length);
+            else if (win) {
                 const bonus = Math.max(200, Math.round(S.totalRate(g) * 3 / 10) * 10);
                 g.money += bonus;
                 g.wins = g.wins ?? {};
@@ -1544,7 +1589,7 @@ function raceDog(d, t, dt) {
     if (R.ph === 'line') {
         d.phase += dt * 6;
         const sx = RC.x - BACK, sy = RC.y - r;
-        let arrived = step(d, 3.0, dt);
+        let arrived = step(d, R.mine ? 4.6 : 3.0, dt); // the player's race: everyone hurries to the line
         if (arrived && Math.hypot(d.x - sx, d.y - sy) > .4) {
             d.rb = (d.rb ?? 0) + 1;
             if (d.rb < 20)
@@ -1609,6 +1654,238 @@ function drawRaceSign(t) {
     ctx.fillText(txt, X, Y);
     ctx.restore();
 }
+const COMP_CD = 5 * 60000;
+const mySpeed = () => 3.25 + .1 * (g.my?.lv ?? 1) + rnd() * .9; // lane speed in the track race (rivals 3.2–4.5)
+const myCourseSpd = () => .9 + .03 * (g.my?.lv ?? 1) + rnd() * .2; // course speed factor (rivals .85–1.1)
+const compBase = () => Math.max(300, Math.round(S.totalRate(g) * 3 / 10) * 10);
+const compFee = (c) => { const f = Math.max(2000, Math.round(S.totalRate(g) * 8 / 100) * 100); return c === 'agil' ? Math.round(f * 1.5 / 100) * 100 : f; };
+const PRIZE_FREE = [1, .5, .25, 0], PRIZE_LEAGUE = [4, 1.5, .5, 0], XP_FREE = [5, 3, 2, 1], XP_LEAGUE = [15, 8, 4, 2];
+const compPrize = (c, kind, place) => kind === 'free' ? Math.round(compBase() * PRIZE_FREE[Math.min(3, place - 1)] / 10) * 10 : Math.round(compFee(c) * PRIZE_LEAGUE[Math.min(3, place - 1)] / 10) * 10;
+const compXp = (kind, place) => (kind === 'free' ? XP_FREE : XP_LEAGUE)[Math.min(3, place - 1)];
+const cdLeft = (c) => Math.max(0, (g.my?.cd?.[c] ?? 0) + COMP_CD - now());
+const compBusy = () => !!(race?.mine || trial);
+function compBlock(c) {
+    if (!g.my || !myDog)
+        return 'ยังไม่มีหมาของฉัน';
+    if (c === 'run' && !raceOpen())
+        return g.park < AREAS.find(a => a.key === 'race').lv ? `ลู่วิ่งเปิดเมื่อสนาม Lv.${AREAS.find(a => a.key === 'race').lv}` : 'สร้างซุ้มเส้นชัยที่ลู่วิ่งก่อน';
+    if (c === 'agil' && !(g.park >= AREAS.find(a => a.key === 'agility').lv && AART.agility && courseAny()))
+        return g.park < AREAS.find(a => a.key === 'agility').lv ? `สนามอจิลิตี้เปิดเมื่อสนาม Lv.${AREAS.find(a => a.key === 'agility').lv}` : 'ซื้อด่านในสนามอจิลิตี้ก่อน';
+    return null;
+}
+let compMeta = null;
+function rivalsNear(x, y, n) {
+    const pool = [...dogs.values()].filter(d => d.mode !== 'leave' && !d.act && !d.hidden && !d.race && !d.tr && d.ev === undefined && !d.vip && owners.has(d.k));
+    pool.sort((p, q) => Math.hypot(p.x - x, p.y - y) - Math.hypot(q.x - x, q.y - y));
+    return pool.slice(0, n);
+}
+function startComp(c, kind) {
+    const m = myDog;
+    if (!m || !g.my)
+        return;
+    const bl = compBlock(c);
+    if (bl) {
+        toast(bl);
+        return;
+    }
+    if (compBusy()) {
+        toast('กำลังแข่งอยู่ รอรอบนี้จบก่อน');
+        return;
+    }
+    if (c === 'run' && race) {
+        toast('มีการแข่งวิ่งอยู่ รอสักครู่แล้วลองใหม่');
+        return;
+    }
+    if (kind === 'free' && cdLeft(c) > 0) {
+        toast(`แข่งฟรีได้อีกใน ${Math.ceil(cdLeft(c) / 60000)} นาที`);
+        return;
+    }
+    const fee = kind === 'league' ? compFee(c) : 0;
+    if (fee > g.money) {
+        toast(`เงินไม่พอ ขาดอีก ${fmt(fee - g.money)}`);
+        return;
+    }
+    const riv = c === 'run' ? rivalsNear(RC.x, RC.y, 3) : rivalsNear(COURSE0[0].a[0], COURSE0[0].a[1], 2);
+    if (!riv.length) {
+        toast('ตอนนี้ไม่มีหมาในสวนมาแข่งด้วย รอหมามาเที่ยวก่อนนะ');
+        return;
+    }
+    g.money -= fee;
+    if (kind === 'free') {
+        g.my.cd = { ...(g.my.cd ?? {}), [c]: now() };
+    }
+    save();
+    compMeta = { c, kind, fee };
+    m.task = undefined;
+    m.wait = 0;
+    m.wp = [];
+    if (m.act === 'course')
+        endAct(m);
+    $('#mydog').classList.remove('on');
+    mdTry = null;
+    if (c === 'run') {
+        const all = [m, ...riv];
+        const t = performance.now();
+        race = { mine: kind, ph: 'line', t0: t, dogs: all.map(d => d.k), lane: {}, q: {}, v: {}, done: [] };
+        all.forEach((d, i) => { race.lane[d.k] = i; d.race = true; d.rb = 0; d.wait = 0; d.pass = undefined; d.around = undefined; d.mode = 'walk'; goTo(d, RC.x - BACK, RC.y - laneR(i)); });
+        riv.forEach((d, i) => { const o = owners.get(d.k); if (!o)
+            return; if (o.seat) {
+            o.seat.taken = null;
+            o.seat = null;
+        } o.race = true; o.act = 'cheer'; o.mode = 'walk'; o.pass = undefined; goTo(o, RC.x - 3.6 + (i + 1) * 2.4, RC.y - RC.rin - 4 * RC.lw - 1.2); });
+        focusWorld(RC.x, RC.y - 1);
+        cam.s = Math.max(cam.s, .42);
+        clampCam();
+    }
+    else {
+        riv.forEach(d => { d.tr = true; d.around = undefined; planDog(d); });
+        trial = { q: [...riv, m], i: 0, times: {}, started: false, st: 0 };
+        const [sx, sy] = COURSE0[0].a;
+        focusWorld(sx + 6, sy + 3);
+        cam.s = Math.max(cam.s, .4);
+        clampCam();
+    }
+    toast(`${c === 'run' ? '🏁' : '🐾'} ${g.my.name} ลงแข่ง${kind === 'league' ? 'ลีกถ้วยทอง' : ''}!`);
+}
+// a race that never got going (rivals wandered off): give the fee and the free turn back
+function myRaceRefund(R) { if (!g.my)
+    return; if (R.mine === 'league')
+    g.money += compMeta?.fee ?? 0;
+else if (g.my.cd)
+    g.my.cd.run = 0; compMeta = null; save(); toast('การแข่งยกเลิก คืนสิทธิ์ให้แล้ว'); }
+let trial = null;
+function trialTick(t) {
+    const T = trial;
+    if (!T)
+        return;
+    const d = T.q[T.i];
+    const gone = !d || (d !== myDog && !dogs.has(d.k));
+    if (!gone && !T.started) {
+        if (courseBy && courseBy !== d.k)
+            return; // someone is still on the course
+        d.tr = true;
+        d.race = false;
+        d.act = 'course';
+        d.ph = 0;
+        d.wp = [];
+        d.around = undefined;
+        d.wait = 0;
+        d.spd = d === myDog ? myCourseSpd() : .85 + rnd() * .25 + (compMeta?.kind === 'league' ? .1 : 0);
+        if (d !== myDog)
+            courseBy = d.k;
+        goTo(d, COURSE[0].a[0], COURSE[0].a[1]);
+        d.mode = 'walk';
+        T.started = true;
+        T.st = t;
+        return;
+    }
+    if (!gone && d.act === 'course' && t - T.st < 120000)
+        return;
+    if (d) {
+        T.times[d.k] = d.ct ?? 999;
+        d.tr = false;
+        if (d.act === 'course') {
+            d.hidden = false;
+            d.cz = 0;
+            endAct(d);
+        }
+    }
+    T.i++;
+    T.started = false;
+    if (T.i >= T.q.length) {
+        const order = T.q.map(q => q.k).sort((a, b) => (T.times[a] ?? 999) - (T.times[b] ?? 999));
+        trial = null;
+        for (const q of T.q)
+            q.tr = false;
+        myRaceDone('agil', compMeta?.kind ?? 'free', order, T.q.length, T.times);
+    }
+}
+const dogName = (k) => k === 'me' ? g.my?.name ?? '' : DOGS[k].name;
+function myRaceDone(c, kind, order, n, times) {
+    if (!g.my)
+        return;
+    const place = Math.max(1, order.indexOf('me') + 1 || n);
+    const money = compPrize(c, kind, place), xp = compXp(kind, place);
+    g.money += money;
+    addXp(xp);
+    if (place <= 3) {
+        const cu = g.my.cups ?? [0, 0, 0];
+        cu[place - 1]++;
+        g.my.cups = cu;
+    }
+    S.track(g, 'd_play');
+    save();
+    compMeta = null;
+    if (myDog)
+        myDog.shine = performance.now() + 2600;
+    if (money)
+        sfxCoin();
+    const medal = ['🥇', '🥈', '🥉'][place - 1] ?? '🐾';
+    const myT = times?.['me'];
+    const others = order.filter(k => k !== 'me').map(dogName).join(', ');
+    const line = c === 'agil' && myT !== undefined ? `เวลา ${myT < 900 ? myT.toFixed(1) + ' วินาที' : 'ไม่จบ'} · ${order.map(k => `${dogName(k)} ${(times?.[k] ?? 999) < 900 ? times[k].toFixed(1) : '–'}`).join(' · ')}` : place === 1 ? `ชนะ ${others}` : `แข่งกับ ${others}`;
+    const res = $('#raceres');
+    res.innerHTML = `<div class="card"><div class="md">${medal}</div><b>${esc(g.my.name)} ได้ที่ ${place}${place === 1 ? '!' : ''}</b><div class="sub">${c === 'run' ? 'วิ่งแข่งรอบสนาม' : 'อจิลิตี้จับเวลา'}${kind === 'league' ? ' · ลีกถ้วยทอง' : ''}<br>${line}</div>
+    <div class="pr">${money ? `<span class="m">+${fmt(money)}</span>` : ''}<span class="x">⭐ +${xp}</span>${place <= 3 ? `<span>🏆 ถ้วย${['ทอง', 'เงิน', 'ทองแดง'][place - 1]}</span>` : ''}</div><button class="btn p wide" data-res="ok">${place <= 2 ? 'เยี่ยม!' : 'ไว้แข่งใหม่'}</button></div>`;
+    res.classList.add('on');
+}
+// the pill under the top card while the player's dog competes
+function compBar(t) {
+    const el2 = $('#racebar');
+    let txt = '';
+    if (race?.mine && g.my) {
+        const R = race;
+        const ln = (R.lane['me'] ?? 0) + 1;
+        if (R.ph === 'line')
+            txt = `🏁 ${esc(g.my.name)} เดินไปที่ลู่ ${ln}`;
+        else if (R.ph === 'count')
+            txt = `🏁 ${esc(g.my.name)} พร้อม · ลู่ ${ln}`;
+        else {
+            const rank = [...R.dogs].sort((a, b) => (R.done.includes(b) ? 1e3 - R.done.indexOf(b) : R.q[b] ?? 0) - (R.done.includes(a) ? 1e3 - R.done.indexOf(a) : R.q[a] ?? 0)).indexOf('me') + 1;
+            txt = `🏁 ${esc(g.my.name)} ลู่ ${ln} · อันดับตอนนี้ ${rank}/${R.dogs.length}`;
+        }
+    }
+    else if (trial && g.my) {
+        const T = trial;
+        const d = T.q[T.i];
+        if (d) {
+            const run = d.act === 'course' && d.ph === 1 && d.cs !== undefined ? Math.max(0, (t - d.cs) / 1000) : null;
+            txt = `🐾 ${T.i + 1}/${T.q.length} · ${esc(dogName(d.k))} ${run !== null ? `⏱ ${run.toFixed(1)} วิ` : d.act === 'course' && d.ph === 2 ? `⏱ ${(d.ct ?? 0).toFixed(1)} วิ` : 'กำลังไปจุดเริ่ม'}`;
+        }
+    }
+    if (txt) {
+        const cb = document.querySelector('#hud .cap')?.getBoundingClientRect(), st = $('#stage').getBoundingClientRect();
+        if (cb)
+            el2.style.top = (cb.bottom - st.top + 8) + 'px';
+        if (el2.innerHTML !== txt)
+            el2.innerHTML = txt;
+        el2.classList.add('on');
+    }
+    else
+        el2.classList.remove('on');
+}
+function raceTabHtml() {
+    if (!g.my)
+        return '';
+    const cu = g.my.cups ?? [0, 0, 0];
+    const lv = g.my.lv, lo = HELPER_XP[lv - 1] ?? 0, hi = HELPER_XP[lv] ?? lo + 100;
+    const pct = Math.min(100, (g.my.xp - lo) / (hi - lo) * 100);
+    const card = (c, title, desc) => {
+        const bl = compBlock(c);
+        const cd = cdLeft(c);
+        const fee = compFee(c);
+        const busy = compBusy();
+        const free = bl ? `<button class="f" disabled>🔒<small>${bl}</small></button>` : cd > 0 ? `<button class="f" disabled>พักอีก ${Math.floor(cd / 60000)}:${String(Math.floor(cd / 1000) % 60).padStart(2, '0')}<small>แข่งฟรีได้ทุก 5 นาที</small></button>` : `<button class="f" data-comp="${c}:free" ${busy ? 'disabled' : ''}>แข่งเลย ฟรี<small>ชนะได้ ${fmt(compPrize(c, 'free', 1))} · ⭐+${XP_FREE[0]}</small></button>`;
+        const lg = bl ? '' : `<button class="l" data-comp="${c}:league" ${busy ? 'disabled' : ''} ${fee > g.money ? 'data-dim="1"' : ''}>ลีกถ้วยทอง ${fmt(fee)}<small>คู่แข่งเก่ง · ชนะได้ ${fmt(compPrize(c, 'league', 1))} · ⭐+${XP_LEAGUE[0]}</small></button>`;
+        return `<div class="rc"><h4>${title}</h4><div class="s">${desc}</div><div class="row">${free}${lg}</div></div>`;
+    };
+    const nOwn = Object.values(SEG_PIECE).filter(p => own('agility', p)).length;
+    return `<div class="tro"><span>🏆 ถ้วยของ ${esc(g.my.name)}</span><span>🥇 ${cu[0]} · 🥈 ${cu[1]} · 🥉 ${cu[2]}</span></div>
+    <div class="spd">⚡ ความเร็ว Lv.${lv}<div class="bar2"><i style="width:${pct}%"></i></div><div class="s">ช่วยงานด่วนและลงแข่งได้ ⭐ เลเวลขึ้น วิ่งเร็วขึ้น</div></div>
+    ${card('run', '🏁 วิ่งแข่งรอบสนาม', 'แข่งกับหมาในสวน 3 ตัว · 1 รอบลู่')}
+    ${card('agil', '🐾 อจิลิตี้จับเวลา', `ผลัดกันวิ่งทีละตัว ผ่านด่านที่ซื้อแล้ว ${nOwn}/7 · เวลาดีที่สุดชนะ`)}
+    <div class="note">เวลาแข่งกล้องจะพาไปดูที่สนาม · ได้ที่ 1–3 รับถ้วย</div>`;
+}
 // ---------- my dog: adopted once (random breed + colour, named by the player); it helps with events the player taps
 const TINTS = [{ n: 'สีดั้งเดิม', c: null }, { n: 'สีช็อกโกแลต', c: [118, 70, 40] }, { n: 'สีครีม', c: [232, 208, 160] }, { n: 'สีเทาเงิน', c: [150, 152, 162] }, { n: 'สีดำ', c: [62, 56, 56] }, { n: 'สีส้มแดง', c: [206, 112, 52] }];
 const HELPER_XP = [0, 10, 25, 45, 70, 100, 140, 190, 250, 320]; // xp needed for Lv.1, 2, 3 ...
@@ -1662,6 +1939,15 @@ function myStep(t, dt) {
     if (!m || !g.my)
         return;
     m.phase += dt * (m.mode === 'run' ? 9 : 6);
+    if (m.race) {
+        raceDog(m, t, dt);
+        return;
+    }
+    if (m.act === 'course') {
+        m.task = undefined;
+        actDog(m, t, dt);
+        return;
+    }
     const ev = evs.find(e => e.id === m.task);
     if (m.task !== undefined && !ev)
         m.task = undefined;
@@ -1713,7 +1999,11 @@ function drawMyDog(t) {
     if (!m || !g.my)
         return;
     const lift = m.pose === 'run' ? Math.abs(Math.sin(m.phase)) * 6 * cam.s : 0;
-    const r = drawChar('me', m.pose, m.x, m.y, m.flip, lift);
+    if (m.hidden)
+        return;
+    const sg = COURSE[m.seg ?? 0];
+    const fx = m.act === 'course' && m.ph === 1 && m.cz ? { z: GROUND + m.cz, shadowZ: (sg?.k === 'aframe' || sg?.k === 'walk' || sg?.k === 'seesaw') ? GROUND + m.cz : GROUND } : {};
+    const r = drawChar('me', m.pose, m.x, m.y, m.flip, lift, fx);
     if (!r)
         return;
     hits.push({ kind: 'me', id: 'me', ...r });
@@ -1756,7 +2046,7 @@ const evs = [];
 let evSeq = 1;
 let nextEv = performance.now() + 40000;
 const evRects = new Map();
-const freeDog = (d) => d.mode !== 'leave' && !d.act && !d.hidden && !d.race && d.ev === undefined && !d.vip && owners.has(d.k) && inPark(d.x, d.y);
+const freeDog = (d) => d.mode !== 'leave' && !d.act && !d.hidden && !d.race && !d.tr && d.ev === undefined && !d.vip && owners.has(d.k) && inPark(d.x, d.y);
 const inPark = (x, y) => Math.hypot(x, y - .56) < OUTER_R + .5;
 const evReward = (ty, f = 1) => Math.max(50, Math.round(S.totalRate(g) * EV_MIN[ty] * f / 10) * 10);
 function evTarget(ev) {
@@ -2212,6 +2502,10 @@ function evTap(id) {
     const ev = evs.find(e => e.id === id);
     if (!ev || !myDog || !g.my)
         return;
+    if (myDog.race || myDog.act === 'course' || trial?.q.includes(myDog)) {
+        toast(`${g.my.name} กำลังแข่งอยู่ เดี๋ยวค่อยช่วยนะ`);
+        return;
+    }
     if (ev.type === 'vip' && ev.need === undefined)
         return;
     myDog.task = ev.id;
@@ -2549,7 +2843,17 @@ function mdRender() {
     if (!b.dataset.dim)
         delete b.dataset.dim;
     $('#md-money').textContent = `มีอยู่ ${fmt(g.money)}`;
+    for (const b of document.querySelectorAll('#md-tabs [data-mdtab]'))
+        b.classList.toggle('on', b.dataset.mdtab === mdTab);
+    $('#md-tab-collar').style.display = mdTab === 'collar' ? '' : 'none';
+    $('#md-tab-race').style.display = mdTab === 'race' ? '' : 'none';
+    if (mdTab === 'race') {
+        const h = raceTabHtml();
+        if ($('#md-tab-race').innerHTML !== h)
+            $('#md-tab-race').innerHTML = h;
+    }
 }
+let mdTab = 'collar', mdTick = 0;
 function drawCollarArt(c, t) {
     const W = 300, H = 110;
     c.width = W * 2;
@@ -2642,6 +2946,18 @@ function bindMyDog() {
             mdRender();
             return;
         }
+        const tb = t.closest('[data-mdtab]');
+        if (tb) {
+            mdTab = tb.dataset.mdtab;
+            mdRender();
+            return;
+        }
+        const cp = t.closest('[data-comp]');
+        if (cp && !cp.disabled) {
+            const [c, k] = cp.dataset.comp.split(':');
+            startComp(c, k);
+            return;
+        }
         if (t.closest('.x')) {
             $('#mydog').classList.remove('on');
             mdTry = null;
@@ -2676,6 +2992,8 @@ function bindMyDog() {
         toast(cost ? `ใส่ปลอกคอใหม่แล้ว · ใช้ ${fmt(cost)}` : 'ใส่ปลอกคอแล้ว');
         mdRender();
     });
+    $('#raceres').addEventListener('click', e => { if (e.target.closest('[data-res]'))
+        $('#raceres').classList.remove('on'); });
     $('#helper').addEventListener('click', () => { if (!g.my)
         return; const u = urgentEv(); if (u) {
         goToEv(u);
@@ -2692,9 +3010,11 @@ function frame(t) {
     }
     manageVisitors(t);
     raceTick(t);
+    trialTick(t);
     evTick(t);
     moveAll(dt, t);
     myStep(t, dt);
+    compBar(t);
     if (t - lastAdopt > 1500) {
         lastAdopt = t;
         adoptCheck();
@@ -3481,6 +3801,12 @@ function placeOverlays() {
     }
 }
 function updateHud(t) {
+    if (mdTab === 'race' && $('#mydog').classList.contains('on') && t - mdTick > 1000) {
+        mdTick = t;
+        const h = raceTabHtml();
+        if ($('#md-tab-race').innerHTML !== h)
+            $('#md-tab-race').innerHTML = h;
+    }
     $('#money').textContent = fmt(g.money);
     helperHud(t);
     nbHud();
@@ -4119,6 +4445,7 @@ function simCheck(sec) {
         t += 33.3;
         manageVisitors(t);
         raceTick(t);
+        trialTick(t);
         evTick(t);
         moveAll(1 / 30, t);
         myStep(t, 1 / 30);
@@ -4150,7 +4477,7 @@ function simCheck(sec) {
     }
     return { lockedSamples: locked, maxInObjectSec: +(maxIn / 1000).toFixed(1), whereIn, maxStuckSec: +(maxStill / 1000).toFixed(1), worst, agents: dogs.size + owners.size };
 }
-window.__game = { focus: focusWorld, openSheet, refreshCourse, get COURSE() { return COURSE; }, frameURL, hitsNow: () => hits, w2s: (x, y) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v) { nextEv = v; }, dragTest: (k, x, y) => { const ev = evs.find(e => e.a === k); if (!ev)
+window.__game = { startComp, get trial() { return trial; }, set mdTab(v) { mdTab = v; }, mdRender, focus: focusWorld, openSheet, refreshCourse, get COURSE() { return COURSE; }, frameURL, hitsNow: () => hits, w2s: (x, y) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v) { nextEv = v; }, dragTest: (k, x, y) => { const ev = evs.find(e => e.a === k); if (!ev)
         return; dragEv = ev.id; const d = dogs.get(ev.a); d.x = x; d.y = y; dragEnd(); }, raceTick, SEATS, get race() { return race; }, set nextRace(v) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get LBL() { return LBL; }, beach: (n) => { let i = 0; for (const d of dogs.values()) {
         if (i >= n || d.ev)
             continue;

@@ -1,5 +1,5 @@
 // Paw Parku service worker: network first, offline fallback. Remove only old Paw Parku caches.
-const CACHE = 'pawparku-v29';
+const CACHE = 'pawparku-v30';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('pawparku-v') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
