@@ -21,7 +21,7 @@ export function newGame(now) {
     for (const it of ITEMS)
         lv[it.key] = it.startLv;
     return { v: SAVE_VERSION, money: START_MONEY, last: now, park: 1, cafe: false, lv, pending: { park: 0, cafe: 0 }, todoDone: [], collected: 0, visits: {},
-        story: { idx: 0, ep: 0, readyAt: now + 60000 }, satBonus: 0, daily: pickDaily(now), nb: { done: [], helps: 0, lost: 0, bonus: false } };
+        story: { idx: 0, ep: 0, readyAt: now + 60000 }, satBonus: 0, daily: pickDaily(now), nb: { done: [], helps: 0, lost: 0, bonus: false }, apMig: true };
 }
 export const item = (k) => ITEMS.find(i => i.key === k);
 export function itemIncome(it, L) { return L <= 0 ? 0 : it.base + it.per * (L - 1); }

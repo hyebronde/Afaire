@@ -1,17 +1,20 @@
 // Paw Parku v3 — clay park rendered in Blender, dogs and owners roam the whole park
-import { NEWBIE, NEWBIE_BONUS, AREAS, CAFE_BUILD, DAILY, DOG_ORDER, DOGS, DogKey, INNER_R, ITEMS, OFFLINE_CAP_MIN, OUTER_R, PARK_CENTER, PARK_MAX, PARK_UNLOCK, SAVE_KEY, SECTORS, STORIES, TODOS, ZONES, ZoneKey } from './data.js';
+import { areaItems, NEWBIE, NEWBIE_BONUS, AREAS, CAFE_BUILD, DAILY, DOG_ORDER, DOGS, DogKey, INNER_R, ITEMS, OFFLINE_CAP_MIN, OUTER_R, PARK_CENTER, PARK_MAX, PARK_UNLOCK, SAVE_KEY, SECTORS, STORIES, TODOS, ZONES, ZoneKey } from './data.js';
 import * as S from './sim.js';
 
 // ---------- assets
 interface LayerMeta { x: number; y: number; w: number; h: number; wx: number; wy: number; g?: number; ob?: number[] }
 interface CharMeta { frames: string[]; fw: number; fh: number; ax: number; ay: number }
-type AreaArt = { patch: number[]; occ: { k: string; x: number; y: number; w: number; h: number; sx: number; wy: number }[]; foot: number[][]; seats?: number[][] };
+type AreaArt = { ground: number[]; pieces: Record<string, number[]>; occ: { k: string; piece: string | null; x: number; y: number; w: number; h: number; sx: number; wy: number }[]; foot: (number | string | null)[][]; seats: (number | string | null)[][] };
 const AART: Record<string, AreaArt> = {};
 const AG_READY = true, PIT_READY = true;          // agility field + ball-pit play still being animated
 const BUILT = ['cafe', 'race', 'water', 'festival', ...(AG_READY ? ['agility'] : [])];                                 // areas whose contents have been modelled
 const XMAS_AREAS = ['cafe', 'festival'];                            // areas with a Christmas version, shown all of December
 const XMAS = (() => { const q = new URLSearchParams(location.search).get('xmas'); return q === null ? new Date().getMonth() === 11 : q === '1'; })();
-const artFile = (k: string) => `g3/A_${k}${XMAS && XMAS_AREAS.includes(k) ? '_xmas' : ''}`;
+const artFile = (k: string) => `g3/AP_${k}${XMAS && XMAS_AREAS.includes(k) ? '_xmas' : ''}`;
+// a bought piece of an outer area (each area's ground is free once the park reaches its level)
+const own = (area: string, piece: string | null | undefined) => !piece || (g.lv[`${area}_${piece}`] ?? 0) > 0;
+const areaOpen = (k: string) => g.park >= (AREAS.find(a => a.key === k)?.lv ?? 99);
 let KING: { res: number[]; aff: { o: number[]; ex: number[] }; paths: Record<string, number[][]>; pathW: number } | null = null; let KOFF = [0, 0], KSC = 2;
 let META: { base: { res: number[]; aff: { o: number[]; ex: number[]; ey: number[]; ez: number[] } }; layers: Record<string, LayerMeta>; chars: Record<string, CharMeta> };
 const IMG: Record<string, HTMLImageElement> = {};
@@ -26,7 +29,9 @@ async function loadAll() {
     for (let j = 0; j * 1024 < KING.res[1]; j++) for (let i = 0; i * 1024 < KING.res[0]; i++) jobs.push(load(`K_${j}_${i}`, `g3/K_${j}_${i}.webp`)); }
   for (const k in META.chars) jobs.push(load('S_' + k, `g3/S_${k}.webp`));
   // built-out areas: a lawn patch drawn over the kingdom map once open, plus cut-outs of tall things for depth sorting
-  for (const a of AREAS.filter(q => BUILT.includes(q.key))) jobs.push(fetch(`${artFile(a.key)}.json`).then(r => r.ok ? r.json() : null).then(j => { if (!j) return; AART[a.key] = j; for (const st of j.seats ?? []) SEATS.push({ x: st[0], y: st[1], z: st[2], flip: st[3] !== undefined ? !!st[3] : st[0] > RC.x, taken: null, layer: 'area_' + a.key, need: () => g.park >= a.lv }); return Promise.all([load('A_' + a.key, `${artFile(a.key)}.webp`), load('AO_' + a.key, `${artFile(a.key)}_occ.webp`)]).then(() => {}); }).catch(() => {}));
+  for (const a of AREAS.filter(q => BUILT.includes(q.key))) jobs.push(fetch(`${artFile(a.key)}.json`).then(r => r.ok ? r.json() : null).then((j: AreaArt | null) => { if (!j) return; AART[a.key] = j;
+    for (const st of j.seats ?? []) { const pc = st[4] as string | null; SEATS.push({ x: st[0] as number, y: st[1] as number, z: st[2] as number, flip: st[3] !== null && st[3] !== undefined ? !!st[3] : (st[0] as number) > RC.x, taken: null, layer: 'area_' + a.key, need: () => areaOpen(a.key) && own(a.key, pc) }); }
+    const f = artFile(a.key); return Promise.all([load('AG_' + a.key, `${f}_g.webp`), load('AO_' + a.key, `${f}_occ.webp`), ...Object.keys(j.pieces).map(pc => load(`AP_${a.key}_${pc}`, `${f}_${pc}.webp`))]).then(() => {}); }).catch(() => {}));
   await Promise.all(jobs);
 }
 
@@ -35,6 +40,11 @@ const now = () => Date.now();
 let g: S.Game = S.deserialize(localStorage.getItem(SAVE_KEY)) ?? S.newGame(now());
 if (!g.nb && g.park === 1 && !g.cafe) g.nb = { done: [], helps: 0, lost: 0, bonus: false };   // players still at the very start get the newbie list too
 S.refreshDaily(g, now());
+if (!g.apMig) {                                        // areas a save had already opened keep their main piece
+  const MAIN: Record<string, string> = { cafe: 'shop', race: 'arch', water: 'umbrellas', agility: 'hurdles', festival: 'stage' };
+  for (const a of AREAS) if (g.park >= a.lv) g.lv[`${a.key}_${MAIN[a.key]}`] = Math.max(1, g.lv[`${a.key}_${MAIN[a.key]}`] ?? 0);
+  g.apMig = true;
+}
 const awayAdded = S.accrue(g, now());
 function save() { try { localStorage.setItem(SAVE_KEY, S.serialize(g)); } catch { /* storage blocked */ } }
 let zoneSel: ZoneKey = 'park';
@@ -97,7 +107,8 @@ let navLayers: string[] = [''], navSig = '';
 const cellOf = (x: number, y: number) => { const i = Math.floor((x - NAV.x0) / NAV.cs), j = Math.floor((y - NAV.y0) / NAV.cs); return i < 0 || j < 0 || i >= NAV.nx || j >= NAV.ny ? -1 : j * NAV.nx + i; };
 const cellXY = (c: number): [number, number] => [NAV.x0 + (c % NAV.nx + .5) * NAV.cs, NAV.y0 + (Math.floor(c / NAV.nx) + .5) * NAV.cs];
 function buildNav() {
-  const P = placed(); const sig = g.park + '|' + P.map(p => p.layer).join(',');
+  const P = placed(); const sig = g.park + '|' + P.map(p => p.layer).join(',') + '|' + ITEMS.filter(i => i.area && g.lv[i.key]).map(i => i.key).join(',');
+  refreshCourse();
   const cm = META.layers.cart; if (cm) FOOT.cart = [[cm.wx, cm.wy, .95, .65, -50]];
   if (sig === navSig) return; navSig = sig;
   navCell = new Int16Array(NAV.nx * NAV.ny); navLayers = [''];
@@ -105,7 +116,7 @@ function buildNav() {
   const PAD = .22;                                       // body radius of a dog / owner
   const feet: [string, number[]][] = [];
   for (const p of P) for (const f of FOOT[p.layer] ?? []) feet.push([p.layer, f]);
-  for (const a of AREAS) if (g.park >= a.lv) for (const f of AART[a.key]?.foot ?? []) feet.push(['area_' + a.key, f]);
+  for (const a of AREAS) if (g.park >= a.lv) for (const f of AART[a.key]?.foot ?? []) if (own(a.key, f[5] as string | null)) feet.push(['area_' + a.key, f as number[]]);
   if (seaOpen() && AART.water) feet.push(['sea', [SEA.x, SEA.y, SEA.rx + .3, SEA.ry + .3, 0]]);
   if (pitOpen()) feet.push(['pit', [PIT.x, PIT.y, 1.75, 1.75, 0]]);
   for (const [layer, f] of feet) {
@@ -234,10 +245,10 @@ function planDog(d: Dog) {
       if (rnd() < .5) { const ang = rnd() * 6.283; goTo(d, SNOWMAN[0] + Math.cos(ang) * 1.6, SNOWMAN[1] + Math.sin(ang) * 1.2); d.mode = 'run'; d.around = SNOWMAN; d.loops = 3 + Math.floor(rnd() * 3); return; }
       const spots = [[-1.6, -.8], [1.6, -.8], [0, -1.4]].map(o => [SNOWMAN[0] + o[0], SNOWMAN[1] + o[1]]).filter(p => ![...dogs.values()].some(q => q !== d && q.act === 'snow' && Math.hypot(q.tx - p[0], q.ty - p[1]) < 1));
       if (spots.length) { const p = spots[Math.floor(rnd() * spots.length)]; d.act = 'snow'; d.ph = 0; goTo(d, p[0], p[1]); d.mode = 'walk'; return; } }
-    if (a.key === 'agility' && AART.agility && !courseBy && rnd() < .75) { courseBy = d.k; d.act = 'course'; d.ph = 0; goTo(d, COURSE[0].a[0], COURSE[0].a[1]); d.mode = 'walk'; return; }
-    if (a.key === 'agility' && AART.agility) { const sp = AG_SPOTS[Math.floor(rnd() * AG_SPOTS.length)]; goTo(d, sp[0] + (rnd() - .5) * 2, sp[1] - 1.4); d.mode = 'run'; d.around = sp; d.loops = 2 + Math.floor(rnd() * 3); return; }
+    if (a.key === 'agility' && AART.agility && !courseBy && courseAny() && rnd() < .75) { courseBy = d.k; d.act = 'course'; d.ph = 0; goTo(d, COURSE[0].a[0], COURSE[0].a[1]); d.mode = 'walk'; return; }
+    if (a.key === 'agility' && AART.agility && agSpots().length) { const sps = agSpots(); const sp = sps[Math.floor(rnd() * sps.length)]; goTo(d, sp[0] + (rnd() - .5) * 2, sp[1] - 1.4); d.mode = 'run'; d.around = sp; d.loops = 2 + Math.floor(rnd() * 3); return; }
     if (a.key === 'festival' && pitOpen() && !d.dirty && rnd() < .5 && inPit() < PIT_MAX) { d.act = 'pit'; d.ph = 0; goTo(d, ...edgeNear(PIT, d.x, d.y, 1.45)); d.mode = 'walk'; return; }
-    if (a.key === 'water' && AART.water && !d.dirty && rnd() < .6) { if (!boatBy && rnd() < .3) { boatBy = d.k; d.act = 'boat'; } else d.act = 'sea'; d.ph = 0; goTo(d, ...edgeNear(SEA, d.x, d.y, 1.25)); d.mode = 'walk'; return; } for (let i = 0; i < 20; i++) { const t = rnd() * 6.283, r = Math.sqrt(rnd()) * .8; const x = a.c[0] + Math.cos(t) * a.h[0] * r, y = a.c[1] + Math.sin(t) * a.h[1] * r; if (free(x, y)) { goTo(d, x, y); break; } } }
+    if (a.key === 'water' && AART.water && !d.dirty && rnd() < .6) { if (!boatBy && own('water', 'boat') && rnd() < .3) { boatBy = d.k; d.act = 'boat'; } else d.act = 'sea'; d.ph = 0; goTo(d, ...edgeNear(SEA, d.x, d.y, 1.25)); d.mode = 'walk'; return; } for (let i = 0; i < 20; i++) { const t = rnd() * 6.283, r = Math.sqrt(rnd()) * .8; const x = a.c[0] + Math.cos(t) * a.h[0] * r, y = a.c[1] + Math.sin(t) * a.h[1] * r; if (free(x, y)) { goTo(d, x, y); break; } } }
   else { const [x, y] = randomFree(); goTo(d, x, y); } d.mode = prof.style === 'ball' && rnd() < .6 ? 'run' : 'walk';
 }
 function arrive(k: DogKey, count = true, inside = false) {
@@ -313,22 +324,29 @@ const SEA = { x: -38, y: -8.9, rx: 6.6, ry: 3.4, rot: 0, rect: false }, SEA_Z = 
 const BOAT = { x: -33.6, y: -9.0, z: .22 };            // the yellow inflatable boat: one dog naps in it at a time
 let boatBy: DogKey | null = null;
 const FLOATS: [number, number, number][] = [[BOAT.x, BOAT.y, 1.7], [-42.4, -8.6, .9], [-38.4, -10.9, 1.4]];   // boat, ring, air mattress: swimmers paddle around them
-function seaPt(k: number): [number, number] { for (let i = 0; i < 20; i++) { const p = ellPt(SEA, k); if (FLOATS.every(f => Math.hypot(p[0] - f[0], p[1] - f[1]) > f[2])) return p; } return [SEA.x - 2, SEA.y + 1]; }
+function seaPt(k: number): [number, number] { for (let i = 0; i < 20; i++) { const p = ellPt(SEA, k); if (FLOATS.filter((_, i) => own('water', i ? 'floats' : 'boat')).every(f => Math.hypot(p[0] - f[0], p[1] - f[1]) > f[2])) return p; } return [SEA.x - 2, SEA.y + 1]; }
 // festival ball pit (pp_festival: radius 1.75 m at (6.0,35.0), balls up to ~0.6 m): up to 3 dogs roll in it
 const PIT = { x: 6.0, y: 35.0, rx: 1.45, ry: 1.45, rot: 0, rect: false }, PIT_TOP = .62, PIT_MAX = 3;
-const pitOpen = () => PIT_READY && g.park >= (AREAS.find(a => a.key === 'festival')?.lv ?? 99) && !!AART.festival;
+const pitOpen = () => PIT_READY && g.park >= (AREAS.find(a => a.key === 'festival')?.lv ?? 99) && !!AART.festival && own('festival', 'pit');
 const inPit = () => [...dogs.values()].filter(d => d.act === 'pit').length;
 // agility: course pieces dogs run round (pp_agility)
 const AG_SPOTS: [number, number][] = [[-36.4, 22.6], [-33.2, 24.6], [-29.4, 25.6], [-26.4, 24.6], [-27.0, 22.2], [-29.8, 19.8], [-35.2, 18.9], [-32.4, 19.0], [-37.2, 20.4], [-39.0, 22.2]];
 // the agility course run: segments measured from pp_agility (positions, turns and heights of each piece)
 type Seg = { a: [number, number]; b: [number, number]; k: 'run' | 'jump' | 'aframe' | 'weave' | 'tunnel' | 'tire' | 'walk' | 'seesaw'; v: number };
-const COURSE: Seg[] = (() => {
+const COURSE0: Seg[] = (() => {
   const P: [number, number][] = [[-38.9, 20.0], [-38.49, 20.21], [-35.91, 20.59], [-35.84, 21.78], [-36.97, 23.43], [-34.56, 24.6], [-31.84, 24.6], [-30.85, 25.6], [-27.95, 25.6],
     [-25.92, 25.48], [-26.88, 23.72], [-26.44, 23.64], [-27.56, 20.76], [-29.8, 20.9], [-29.8, 18.7], [-30.49, 19.0], [-34.31, 19.0], [-35.0, 19.88], [-35.3, 18.4], [-37.4, 19.4]];
   const K: Seg['k'][] = ['run', 'seesaw', 'run', 'jump', 'run', 'aframe', 'run', 'weave', 'run', 'jump', 'run', 'tunnel', 'run', 'tire', 'run', 'walk', 'run', 'jump', 'run'];
   const V: Record<Seg['k'], number> = { run: 3.0, jump: 3.0, aframe: 1.7, weave: 1.6, tunnel: 2.4, tire: 2.8, walk: 1.7, seesaw: 1.5 };
   return K.map((k, i) => ({ a: P[i], b: P[i + 1], k, v: V[k] }));
 })();
+const SEG_PIECE: Partial<Record<Seg['k'], string>> = { jump: 'hurdles', aframe: 'aframe', weave: 'weave', tunnel: 'tunnel', tire: 'tire', walk: 'walk', seesaw: 'seesaw' };
+let COURSE: Seg[] = COURSE0, courseSig = '';
+// pieces not bought yet are run straight past
+function refreshCourse() { const sg = Object.values(SEG_PIECE).map(p => +own('agility', p)).join(''); if (sg === courseSig) return; courseSig = sg; COURSE = COURSE0.map(q => SEG_PIECE[q.k] && !own('agility', SEG_PIECE[q.k]) ? { ...q, k: 'run', v: 3.0 } : q); }
+const courseAny = () => Object.values(SEG_PIECE).some(p => own('agility', p));
+const AG_PIECE = ['hurdles', 'aframe', 'weave', 'hurdles', 'tunnel', 'tire', 'hurdles', 'walk', 'seesaw', 'seesaw'];
+const agSpots = () => AG_SPOTS.filter((_, i) => own('agility', AG_PIECE[i]));
 let courseBy: DogKey | null = null;
 const SNOWMAN: [number, number] = [30.9, 17.2];       // pp_xmas snowman on its drift (café plaza, December)
 // height of the paws above the lawn, sideways sway (weave) and hidden (tunnel) along a segment, t in 0..1
@@ -535,7 +553,7 @@ function lanePos(r: number, s: number): [number, number] {             // s metr
 const BACK = .9;                                                        // dogs wait this far behind the line
 interface Race { ph: 'line' | 'count' | 'go' | 'done'; t0: number; dogs: DogKey[]; lane: Record<string, number>; q: Record<string, number>; v: Record<string, number>; done: DogKey[] }
 let race: Race | null = null; let nextRace = performance.now() + 30000;
-const raceOpen = () => g.park >= AREAS.find(a => a.key === 'race')!.lv && !!AART.race;
+const raceOpen = () => g.park >= AREAS.find(a => a.key === 'race')!.lv && !!AART.race && own('race', 'arch');   // races start once the finish arch is built
 const onScreen = (x: number, y: number) => { const [X, Y] = W2S(x, y); return X > -80 && X < VW + 80 && Y > -80 && Y < VH + 80; };
 function raceRelease(k: DogKey) {
   const d = dogs.get(k), o = owners.get(k);
@@ -1069,14 +1087,39 @@ function drawFx() {
   ellipseGrad(VW * .5, VH * .55, VW * 1.3 * .75, VH * 1.0 * .75, [[.55, 'rgba(70,40,15,0)'], [1, 'rgba(70,40,15,.24)']], 'multiply');
   ctx.restore();
 }
+const POrder: Record<string, string[]> = {};
+function pieceOrder(k: string) {
+  if (POrder[k]) return POrder[k]; const art = AART[k]; const ys: Record<string, number[]> = {};
+  for (const f of art.foot) if (f[5]) (ys[f[5] as string] ??= []).push(f[1] as number);
+  for (const o of art.occ) if (o.piece) (ys[o.piece] ??= []).push(o.wy);
+  const avg = (p: string) => ys[p]?.length ? ys[p].reduce((a, b) => a + b, 0) / ys[p].length : 0;
+  return (POrder[k] = Object.keys(art.pieces).sort((p, q) => avg(q) - avg(p)));
+}
+// where a piece stands (for dust and the camera)
+function pieceAt(k: string, pc: string): [number, number] { const f = AART[k]?.foot.find(q => q[5] === pc); if (f) return [f[0] as number, f[1] as number]; const o = AART[k]?.occ.find(q => q.piece === pc); const a = AREAS.find(q => q.key === k)!; return o ? [a.c[0], o.wy] : [a.c[0], a.c[1]]; }
 function drawAreas() {
   for (const a of AREAS) {
     const locked = g.park < a.lv;
     if (locked) { ctx.save(); ctx.beginPath(); for (let i = 0; i <= 40; i++) { const t = i / 40 * 6.283; const [X, Y] = W2S(a.c[0] + Math.cos(t) * a.h[0] * .97, a.c[1] + Math.sin(t) * a.h[1] * .97); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }
       ctx.closePath(); ctx.fillStyle = 'rgba(38,58,34,.42)'; ctx.fill(); ctx.setLineDash([8, 7]); ctx.strokeStyle = 'rgba(255,252,240,.85)'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore(); }
-    if (!locked && AART[a.key]) continue;                // built-out areas get their sign at the front rim, drawn over everything (areaSign)
+    if (!locked && AART[a.key]) {                        // built-out areas get their sign at the front rim, drawn over everything (areaSign)
+      const [X0, Y0] = W2S(a.c[0] - a.h[0] * .8, a.c[1] + a.h[1] * .8), [X1, Y1] = W2S(a.c[0] + a.h[0] * .8, a.c[1] - a.h[1] * .8);
+      hits.push({ kind: 'area', id: a.key, x: X0, y: Y0, w: X1 - X0, h: Y1 - Y0 });    // tap anywhere in the area: its shop list
+      const its = areaItems(a.key); const nOwn = its.filter(i => g.lv[i.key]).length;
+      if (nOwn < its.length && cam.s >= .3) LATE.push(() => areaBuildChip(a, nOwn, its.length));
+      continue; }
     LATE.push(() => areaSign(a, locked, a.c[1]));
   }
+}
+// a small chip on an open area that still has pieces to buy
+function areaBuildChip(a: typeof AREAS[number], n: number, of: number) {
+  const [X0, Y0] = W2S(a.c[0], a.c[1] - a.h[1] * .92); if (X0 < -100 || X0 > VW + 100 || Y0 < -40 || Y0 > VH + 40) return;
+  const label = n ? `🛠 ${a.name} ${n}/${of}` : `🛠 สร้าง${a.name}`;
+  ctx.font = '600 12px -apple-system,sans-serif'; const tw = ctx.measureText(label).width + 20;
+  const bx = placeBox(X0, Y0, tw, 26); if (!bx) return; const X = bx.x + tw / 2, Y = bx.y + 13;
+  ctx.fillStyle = 'rgba(255,255,255,.93)'; ctx.beginPath(); ctx.roundRect(X - tw / 2, Y - 13, tw, 26, 13); ctx.fill();
+  ctx.fillStyle = '#5A5870'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, X, Y + 1);
+  hits.push({ kind: 'area', id: a.key, x: X - tw / 2, y: Y - 13, w: tw, h: 26 });
 }
 function areaSign(a: typeof AREAS[number], locked: boolean, wy: number) {
   if (!locked && cam.s >= .3) return;    // up close the area speaks for itself; its name only shows on the zoomed-out map, never over the snowman or the tables
@@ -1086,7 +1129,7 @@ function areaSign(a: typeof AREAS[number], locked: boolean, wy: number) {
   const bx = placeBox(X0, Y0, tw, 30); if (!bx) return; const X = bx.x + tw / 2, Y = bx.y + 15;
   ctx.fillStyle = 'rgba(255,255,255,.93)'; ctx.beginPath(); ctx.roundRect(X - tw / 2, Y - 15, tw, 30, 15); ctx.fill();
   ctx.fillStyle = '#5A5870'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, X, Y + 1);
-  if (locked) hits.push({ kind: 'expand', id: String(a.lv), x: X - tw / 2, y: Y - 15, w: tw, h: 30 });
+  hits.push(locked ? { kind: 'expand', id: String(a.lv), x: X - tw / 2, y: Y - 15, w: tw, h: 30 } : { kind: 'area', id: a.key, x: X - tw / 2, y: Y - 15, w: tw, h: 30 });
 }
 // locked slices: drawn once into a base-image-sized canvas (quarter scale), clipped by the lawn mask so trees in front stay bright
 let shadeCv: HTMLCanvasElement | null = null, shadeFor = -1;
@@ -1121,8 +1164,10 @@ function draw(t: number) {
     if (X > VW || Y > VH || X + w < 0 || Y + h < 0) continue; ctx.drawImage(im, X, Y, w + .5, h + .5);
   }
   const base = IMG.base; if (base?.width) { const [X, Y] = SC(0, 0); ctx.drawImage(base, X, Y, 2736 * cam.s, 3816 * cam.s); }
-  for (const a of AREAS) { const art = AART[a.key], im = IMG['A_' + a.key]; if (!art || !im?.width || g.park < a.lv) continue;
-    const [X, Y] = SC(KOFF[0] + art.patch[0] * KSC, KOFF[1] + art.patch[1] * KSC); ctx.drawImage(im, X, Y, im.width * KSC * cam.s, im.height * KSC * cam.s); }
+  for (const a of AREAS) { const art = AART[a.key]; if (!art || g.park < a.lv) continue;
+    const put = (im: HTMLImageElement | undefined, at: number[]) => { if (!im?.width) return; const [X, Y] = SC(KOFF[0] + at[0] * KSC, KOFF[1] + at[1] * KSC); const w = im.width * KSC * cam.s, h = im.height * KSC * cam.s; if (X > VW || Y > VH || X + w < 0 || Y + h < 0) return; ctx.drawImage(im, X, Y, w, h); };
+    put(IMG['AG_' + a.key], art.ground);
+    for (const pc of pieceOrder(a.key)) if (own(a.key, pc)) put(IMG[`AP_${a.key}_${pc}`], art.pieces[pc]); }
   drawAreas();
   // locked slices: shaded with a dashed fence and the level that opens them
   drawLockShade();
@@ -1162,7 +1207,7 @@ function draw(t: number) {
   for (const p of P) if (!p.flat) { const m = META.layers[p.layer]; const can = isCanopy(p.layer); items.push({ y: can ? m.wy - .6 : m.wy, f: () => { drawLayer(p.layer, 'L_', can && hidesSomeone(p.layer) ? .45 : 1); const [X, Y] = SC(m.x, m.y); hits.push({ kind: p.key === 'cafe' ? 'zone' : 'item', id: p.key === 'cafe' ? 'cafe' : p.key, x: X, y: Y, w: m.w * cam.s, h: m.h * cam.s }); } }); }
   for (const a of AREAS) { const art = AART[a.key], im = IMG['AO_' + a.key]; if (!art || !im?.width || g.park < a.lv) continue;
     items.push({ y: -1e9, f: () => areaSign(a, false, a.c[1] - a.h[1] * 1.2) });
-    for (const o of art.occ) items.push({ y: o.wy, f: () => { const [X, Y] = SC(KOFF[0] + o.x * KSC, KOFF[1] + o.y * KSC); ctx.drawImage(im, o.sx, 0, o.w, o.h, X, Y, o.w * KSC * cam.s, o.h * KSC * cam.s); } }); }
+    for (const o of art.occ) if (own(a.key, o.piece)) items.push({ y: o.wy, f: () => { const [X, Y] = SC(KOFF[0] + o.x * KSC, KOFF[1] + o.y * KSC); ctx.drawImage(im, o.sx, 0, o.w, o.h, X, Y, o.w * KSC * cam.s, o.h * KSC * cam.s); } }); }
   if (pitOpen()) for (const b of balls) items.push({ y: b.y, f: () => drawBall(b) });
   for (const d of dogs.values()) if (!d.hidden) items.push({ y: d.y, f: () => { const fighting = d.ev !== undefined && evs.find(e => e.id === d.ev)?.type === 'fight' && evs.find(e => e.id === d.ev)?.ph === 1;
     const lift = d.pose === 'run' ? Math.abs(Math.sin(d.phase)) * 6 * cam.s : fighting ? Math.abs(Math.sin(t / 55)) * 5 * cam.s : 0;
@@ -1280,6 +1325,7 @@ let lastHtml = '';
 function refreshSheet(soft = false) {
   if (!sheetKind) return; let h = '';
   if (sheetKind.startsWith('zone:')) h = zoneSheet(sheetKind.slice(5) as ZoneKey);
+  else if (sheetKind.startsWith('area:')) h = areaSheet(sheetKind.slice(5));
   else if (sheetKind === 'zones') h = zonesSheet(); else if (sheetKind === 'todo') h = todoSheet(); else if (sheetKind === 'newbie') h = S.nbActive(g) ? newbieSheet() : todoSheet(); else if (sheetKind === 'dogs') h = dogsSheet(); else if (sheetKind === 'expand') h = expandSheet();
   if (soft && h === lastHtml) return; lastHtml = h; $('#sheet-body').innerHTML = h;
 }
@@ -1299,15 +1345,22 @@ function itemRow(it: typeof ITEMS[number]) {
 }
 function zoneSheet(z: ZoneKey) {
   if (z === 'cafe' && !g.cafe) { const short = CAFE_BUILD - g.money; return `<h3>คาเฟ่เจ้าของ</h3><div class="sub">เจ้าของแวะซื้อกาแฟระหว่างพาหมาเดินเล่น</div><div class="tot"><span>สร้างแล้วได้</span><b>+${rate(S.itemIncome(S.item('brew'), 1))}/นาที</b></div><button class="btn p wide" data-act="build" ${short > 0 ? 'disabled' : ''}>${short > 0 ? `ขาดอีก ${fmt(short)}` : `สร้างคาเฟ่ ${fmt(CAFE_BUILD)}`}</button>`; }
-  const items = S.zoneItems(z).slice().sort((a, b) => (a.needPark ?? 1) - (b.needPark ?? 1));
+  const items = S.zoneItems(z).filter(i => !i.area).sort((a, b) => (a.needPark ?? 1) - (b.needPark ?? 1));
   const open = items.filter(i => (i.needPark ?? 1) <= g.park), later = items.filter(i => (i.needPark ?? 1) > g.park);
   return `<h3>${ZONES[z].name}${z === 'park' ? ` · Lv.${g.park}` : ` · Lv.${S.zoneLevel(g, z)}`}</h3><div class="sub">${z === 'park' ? `รับหมาได้ ${S.capacity(g)} ตัว · ` : ''}รายได้ต่อนาทีเพิ่มทันทีที่ซื้อ</div><div class="tot"><span>รายได้โซนนี้ตอนนี้</span><b>+${rate(S.zoneRate(g, z))}/นาที</b></div>${z === 'park' ? expandCard() : ''}${open.map(itemRow).join('')}${later.length ? `<div class="sub" style="margin-top:12px">เปิดเมื่อขยายสนาม</div>${later.map(itemRow).join('')}` : ''}`;
+}
+function areaSheet(k: string) {
+  const a = AREAS.find(q => q.key === k)!; const its = areaItems(k); const inc = its.reduce((t, i) => t + S.itemIncome(i, g.lv[i.key]), 0);
+  if (g.park < a.lv) return `<h3>${a.name}</h3><div class="sub">เปิดเมื่อสนาม Lv.${a.lv}</div>${its.map(itemRow).join('')}`;
+  return `<h3>${a.name}</h3><div class="sub">ซื้อทีละชิ้น ของแต่ละชิ้นเพิ่มรายได้และอัปได้ถึง Lv.3 · มีแล้ว ${its.filter(i => g.lv[i.key]).length}/${its.length}</div><div class="tot"><span>รายได้จากลานนี้</span><b>+${rate(inc)}/นาที</b></div>${its.map(itemRow).join('')}`;
 }
 function expandSheet() { return `<h3>ขยายสนาม</h3><div class="sub">แต่ละเลเวลเปิดลานใหม่ ของเล่นใหม่ และหมาใหม่มาเที่ยว</div>${expandCard()}${Array.from({ length: PARK_MAX - 1 }, (_, i) => i + 2).filter(l => l > g.park + 1).map(l => `<div class="it lock"><div class="ic">🔒</div><div class="t"><b>สนาม Lv.${l}</b>${PARK_UNLOCK[l]}</div></div>`).join('')}`; }
 function zonesSheet() {
   const row = (z: ZoneKey) => `<div class="it tap" data-act="zone:${z}"><div class="ic">${ZONES[z].icon}</div><div class="t"><b>${ZONES[z].name}${z === 'cafe' && !g.cafe ? '' : ` · Lv.${z === 'park' ? g.park : S.zoneLevel(g, z)}`}</b>${z === 'cafe' && !g.cafe ? `สร้าง ${fmt(CAFE_BUILD)}` : `<em>+${rate(S.zoneRate(g, z))}/นาที</em>`}</div><span class="chev">›</span></div>`;
   const bld = ITEMS.filter(i => i.building).map(i => `<div class="it ${g.lv[i.key] ? 'tap' : 'lock'}" data-act="zone:park"><div class="ic">${i.icon}</div><div class="t"><b>${i.name}${g.lv[i.key] ? ` · Lv.${g.lv[i.key]}` : ''}</b>${g.lv[i.key] ? `<em>+${rate(S.itemIncome(i, g.lv[i.key]))}/นาที</em>` : (i.needPark ?? 1) > g.park ? `เปิดเมื่อสนาม Lv.${i.needPark}` : `สร้างได้แล้ว · ${fmt(S.itemCost(i, 0))}`}</div><span class="chev">${g.lv[i.key] ? '›' : (i.needPark ?? 1) > g.park ? '🔒' : '›'}</span></div>`).join('');
-  return `<h3>โซนในสวน</h3><div class="sub">รายได้รวม +${rate(S.totalRate(g))}/นาที · โบนัสความพอใจ +${S.bonusPct(g)}%</div>${row('park')}${row('cafe')}${bld}`;
+  const ar = AREAS.map(a => { const its = areaItems(a.key); const open = g.park >= a.lv; const n = its.filter(i => g.lv[i.key]).length; const inc = its.reduce((t, i) => t + S.itemIncome(i, g.lv[i.key]), 0);
+    return `<div class="it ${open ? 'tap' : 'lock'}" data-act="area:${a.key}"><div class="ic">${its[0]?.icon ?? '🌳'}</div><div class="t"><b>${a.name}${open ? ` · ${n}/${its.length} ชิ้น` : ''}</b>${open ? (n ? `<em>+${rate(inc)}/นาที</em>` : 'ยังไม่ได้สร้าง · แตะเพื่อดูรายการ') : `เปิดเมื่อสนาม Lv.${a.lv}`}</div><span class="chev">${open ? '›' : '🔒'}</span></div>`; }).join('');
+  return `<h3>โซนในสวน</h3><div class="sub">รายได้รวม +${rate(S.totalRate(g))}/นาที · โบนัสความพอใจ +${S.bonusPct(g)}%</div>${row('park')}${row('cafe')}${bld}<div class="sub" style="margin-top:12px">ลานรอบสวน</div>${ar}`;
 }
 function todoSheet() {
   const daily = g.daily.ids.map(id => { const d = DAILY.find(x => x.id === id)!; const pr = Math.min(d.goal, S.dailyProgress(g, id)); const got = g.daily.claimed.includes(id); const done = S.dailyDone(g, id);
@@ -1343,7 +1396,8 @@ function act(a: string) {
   if (a === 'build') { err = S.buildCafe(g, t); if (!err) { sfxUpgrade(); toast('สร้างรถเข็นคาเฟ่แล้ว · เจ้าของแวะซื้อกาแฟ'); const m = META.layers.cart; dust(m.wx, m.wy); } }
   else if (a === 'expand') { if (sheetKind !== 'expand' && sheetKind !== 'zone:park' && S.canExpand(g)) return openSheet('expand'); err = S.expand(g, t); if (!err) { sfxUpgrade(); toast(`สนาม Lv.${g.park} · ${PARK_UNLOCK[g.park].split(' · ')[0]} เปิดแล้ว`); const s = SECTORS.find(q => q.lv === g.park); if (s) { let a1 = s.a1; if (a1 <= s.a0) a1 += 360; const am = (s.a0 + a1) / 2 * Math.PI / 180; focusWorld(Math.cos(am) * 12, .56 + Math.sin(am) * 12); dust(Math.cos(am) * 12, .56 + Math.sin(am) * 12);  } const ar = AREAS.find(q => q.lv === g.park); if (ar) { focusWorld(ar.c[0], ar.c[1]); dust(ar.c[0], ar.c[1]); toast(`${ar.name} เปิดแล้ว · หมาเดินไปเที่ยวได้`); } } }
   else if (a.startsWith('zone:')) { zoneSel = a.slice(5) as ZoneKey; return openSheet(a); }
-  else if (a.startsWith('up:')) { const k = a.slice(3); err = S.upgrade(g, k, t); if (!err) { sfxUpgrade(); const it = S.item(k); toast(`${it.name} Lv.${g.lv[k]} · รายได้ +${rate(S.totalRate(g))}/นาที`); const p = placed().find(q => q.key === k); if (p) { const m = META.layers[p.layer]; dust(m.wx, m.wy); } } }
+  else if (a.startsWith('area:')) { const ar = AREAS.find(q => q.key === a.slice(5)); if (ar && g.park >= ar.lv && sheetKind === 'zones') focusWorld(ar.c[0], ar.c[1]); return openSheet(a); }
+  else if (a.startsWith('up:')) { const k = a.slice(3); err = S.upgrade(g, k, t); if (!err) { sfxUpgrade(); const it = S.item(k); toast(`${it.name} Lv.${g.lv[k]} · รายได้ +${rate(S.totalRate(g))}/นาที`); const p = placed().find(q => q.key === k); if (p) { const m = META.layers[p.layer]; dust(m.wx, m.wy); } if (it.area && it.piece) { const [x, y] = pieceAt(it.area, it.piece); if (g.lv[k] === 1) focusWorld(x, y); dust(x, y); } } }
   else if (a.startsWith('nb:')) { const id = a.slice(3); err = S.nbClaim(g, id); if (!err) { sfxCoin(); toast(`รับรางวัล ${fmt(NEWBIE.find(x => x.id === id)!.reward)}`); } }
   else if (a === 'nbbonus') { err = S.nbBonus(g); if (!err) { sfxCoin(); toast(`🎉 จบภารกิจมือใหม่! รับ ${fmt(NEWBIE_BONUS)}`); closeSheet(); } }
   else if (a.startsWith('claim:')) { const id = a.slice(6); err = S.claimTodo(g, id); if (!err) { sfxCoin(); toast(`รับรางวัล ${fmt(TODOS.find(x => x.id === id)!.reward)}`); } }
@@ -1383,6 +1437,7 @@ function tap(x: number, y: number) {
   else if (hit.kind === 'owner') { const k = hit.id as DogKey; const r = S.reviews(g).find(r => r.who === k); const o = owners.get(k)!;
     const say = r ? r.text + (r.good ? ' 😊' : ' 😕') : o.mode === 'sit' ? 'นั่งพักสบายๆ ดูหมาเล่น 😊' : o.act === 'cafe' ? 'ขอกาแฟเย็นแก้วนึง ☕' : `${DOGS[k].name} สนุกมากเลย 😊`; reviewShow = { k, text: say, until: performance.now() + 5000 }; }
   else if (hit.kind === 'zone') { zoneSel = hit.id as ZoneKey; openSheet('zone:' + hit.id); }
+  else if (hit.kind === 'area') openSheet('area:' + hit.id);
   else if (hit.kind === 'item') { openSheet('zone:park'); setTimeout(() => document.getElementById('row-' + hit.id)?.scrollIntoView({ block: 'center' }), 60); }
   else if (hit.kind === 'expand') openSheet('expand');
 }
@@ -1480,7 +1535,7 @@ function simCheck(sec: number) {
   }
   return { lockedSamples: locked, maxInObjectSec: +(maxIn / 1000).toFixed(1), whereIn, maxStuckSec: +(maxStill / 1000).toFixed(1), worst, agents: dogs.size + owners.size };
 }
-(window as any).__game = { frameURL, hitsNow: () => hits, w2s: (x: number, y: number) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v: number) { nextEv = v; }, dragTest: (k: string, x: number, y: number) => { const ev = evs.find(e => e.a === k); if (!ev) return; dragEv = ev.id; const d = dogs.get(ev.a as DogKey)!; d.x = x; d.y = y; dragEnd(); }, raceTick, SEATS, get race() { return race; }, set nextRace(v: number) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get LBL() { return LBL; }, beach: (n: number) => { let i = 0; for (const d of dogs.values()) { if (i >= n || d.ev) continue; d.x = -30 + (i % 3); d.y = -5 - (i % 2); d.wp = []; d.act = i === 0 && !boatBy ? 'boat' : 'sea'; if (d.act === 'boat') boatBy = d.k; d.ph = 0; goTo(d, ...edgeNear(SEA, d.x, d.y, 1.25)); d.mode = 'walk'; const o = owners.get(d.k); if (o) { o.x = d.x + .6; o.y = d.y; o.wp = []; } i++; } return i; }, get boatBy() { return boatBy; }, course: () => { const d = [...dogs.values()].find(q => !q.ev && !q.act); if (!d) return null; courseBy = d.k; d.act = 'course'; d.ph = 0; d.x = -37.5; d.y = 21.6; d.wp = []; goTo(d, COURSE[0].a[0], COURSE[0].a[1]); d.mode = 'walk'; return d.k; }, get courseBy() { return courseBy; }, courseCheck: () => { const bad: string[] = []; COURSE.forEach((sg, i) => { for (let k = 0; k <= 10; k++) { const t = k / 10; const x = sg.a[0] + (sg.b[0] - sg.a[0]) * t, y = sg.a[1] + (sg.b[1] - sg.a[1]) * t; if (!walkable(x, y)) bad.push(i + ':' + x.toFixed(1) + ',' + y.toFixed(1)); } }); return bad; }, ballStep, get balls() { return balls; }, pit: (n: number) => { let i = 0; for (const d of dogs.values()) { if (i >= n || d.ev) continue; d.x = 3 + i; d.y = 32.5; d.wp = []; d.act = 'pit'; d.ph = 0; goTo(d, ...edgeNear(PIT, d.x, d.y, 1.45)); d.mode = 'walk'; const o = owners.get(d.k); if (o) { o.x = d.x + .6; o.y = d.y - .5; o.wp = []; } i++; } return i; }, agil: (n: number) => { let i = 0; for (const d of dogs.values()) { if (i >= n || d.ev) continue; const sp = AG_SPOTS[i % AG_SPOTS.length]; d.x = sp[0]; d.y = sp[1] - 1.5; d.wp = []; d.around = sp; d.loops = 5; d.mode = 'run'; goTo(d, sp[0] + 1, sp[1] - 1.5); const o = owners.get(d.k); if (o) { o.x = d.x + .8; o.y = d.y - .6; o.wp = []; } i++; } return i; }, get audio() { return Object.keys(bufs); } };
+(window as any).__game = { focus: focusWorld, openSheet, refreshCourse, get COURSE() { return COURSE; }, frameURL, hitsNow: () => hits, w2s: (x: number, y: number) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v: number) { nextEv = v; }, dragTest: (k: string, x: number, y: number) => { const ev = evs.find(e => e.a === k); if (!ev) return; dragEv = ev.id; const d = dogs.get(ev.a as DogKey)!; d.x = x; d.y = y; dragEnd(); }, raceTick, SEATS, get race() { return race; }, set nextRace(v: number) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get LBL() { return LBL; }, beach: (n: number) => { let i = 0; for (const d of dogs.values()) { if (i >= n || d.ev) continue; d.x = -30 + (i % 3); d.y = -5 - (i % 2); d.wp = []; d.act = i === 0 && !boatBy ? 'boat' : 'sea'; if (d.act === 'boat') boatBy = d.k; d.ph = 0; goTo(d, ...edgeNear(SEA, d.x, d.y, 1.25)); d.mode = 'walk'; const o = owners.get(d.k); if (o) { o.x = d.x + .6; o.y = d.y; o.wp = []; } i++; } return i; }, get boatBy() { return boatBy; }, course: () => { const d = [...dogs.values()].find(q => !q.ev && !q.act); if (!d) return null; courseBy = d.k; d.act = 'course'; d.ph = 0; d.x = -37.5; d.y = 21.6; d.wp = []; goTo(d, COURSE[0].a[0], COURSE[0].a[1]); d.mode = 'walk'; return d.k; }, get courseBy() { return courseBy; }, courseCheck: () => { const bad: string[] = []; COURSE.forEach((sg, i) => { for (let k = 0; k <= 10; k++) { const t = k / 10; const x = sg.a[0] + (sg.b[0] - sg.a[0]) * t, y = sg.a[1] + (sg.b[1] - sg.a[1]) * t; if (!walkable(x, y)) bad.push(i + ':' + x.toFixed(1) + ',' + y.toFixed(1)); } }); return bad; }, ballStep, get balls() { return balls; }, pit: (n: number) => { let i = 0; for (const d of dogs.values()) { if (i >= n || d.ev) continue; d.x = 3 + i; d.y = 32.5; d.wp = []; d.act = 'pit'; d.ph = 0; goTo(d, ...edgeNear(PIT, d.x, d.y, 1.45)); d.mode = 'walk'; const o = owners.get(d.k); if (o) { o.x = d.x + .6; o.y = d.y - .5; o.wp = []; } i++; } return i; }, agil: (n: number) => { let i = 0; for (const d of dogs.values()) { if (i >= n || d.ev) continue; const sp = AG_SPOTS[i % AG_SPOTS.length]; d.x = sp[0]; d.y = sp[1] - 1.5; d.wp = []; d.around = sp; d.loops = 5; d.mode = 'run'; goTo(d, sp[0] + 1, sp[1] - 1.5); const o = owners.get(d.k); if (o) { o.x = d.x + .8; o.y = d.y - .6; o.wp = []; } i++; } return i; }, get audio() { return Object.keys(bufs); } };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
 
 // ---------- sound: only a soft coin, nature ambience, and an occasional quiet bark (all from files)

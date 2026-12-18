@@ -12,7 +12,8 @@ export interface Game {
   wins?: Record<string, number>;                        // race wins per dog
   nb?: { done: string[]; helps: number; lost: number; bonus: boolean };   // newbie missions (only games started after they were added)
   my?: { k: string; tint: number; name: string; xp: number; lv: number; collar?: { c: string; p: string; t: string }; own?: string[] };   // the player's own dog (helper), its collar and bought collar parts
-  adoptRoll?: { k: string; tint: number };              // the dog offered for adoption, kept until adopted
+  adoptRoll?: { k: string; tint: number };
+  apMig?: boolean;                                      // outer areas moved to piece-by-piece buying (older saves got each open area's main piece free)              // the dog offered for adoption, kept until adopted
 }
 
 const dayKey = (now: number) => { const d = new Date(now); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
@@ -26,7 +27,7 @@ function pickDaily(now: number): Daily {
 export function newGame(now: number): Game {
   const lv: Record<string, number> = {}; for (const it of ITEMS) lv[it.key] = it.startLv;
   return { v: SAVE_VERSION, money: START_MONEY, last: now, park: 1, cafe: false, lv, pending: { park: 0, cafe: 0 }, todoDone: [], collected: 0, visits: {},
-    story: { idx: 0, ep: 0, readyAt: now + 60_000 }, satBonus: 0, daily: pickDaily(now), nb: { done: [], helps: 0, lost: 0, bonus: false } };
+    story: { idx: 0, ep: 0, readyAt: now + 60_000 }, satBonus: 0, daily: pickDaily(now), nb: { done: [], helps: 0, lost: 0, bonus: false }, apMig: true };
 }
 
 export const item = (k: string) => ITEMS.find(i => i.key === k)!;

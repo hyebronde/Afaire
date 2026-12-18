@@ -44,7 +44,7 @@ export const AREAS = [
 ] as const;
 
 export type ZoneKey = 'park' | 'cafe';
-export interface ItemDef { key: string; zone: ZoneKey; name: string; icon: string; base: number; per: number; max: number; cost0: number; sat: number[]; startLv: number; needZoneLv?: number; needPark?: number; note?: string; building?: boolean }
+export interface ItemDef { key: string; zone: ZoneKey; name: string; icon: string; base: number; per: number; max: number; cost0: number; sat: number[]; startLv: number; needZoneLv?: number; needPark?: number; note?: string; building?: boolean; area?: string; piece?: string }
 // income (฿/min) at level L = base + per*(L-1) when L ≥ 1; cost to reach level L+1 = cost0 * 1.7^L
 export const ITEMS: ItemDef[] = [
   { key: 'water',  zone: 'park', name: 'น้ำพุน้ำดื่ม',      icon: '💧', base: 6,  per: 3,  max: 3, cost0: 150, sat: [6, 2, 2], startLv: 0 },
@@ -69,6 +69,19 @@ export const ITEMS: ItemDef[] = [
   { key: 'menu',   zone: 'cafe', name: 'ป้ายเมนู',          icon: '📜', base: 4,  per: 3,  max: 3, cost0: 120, sat: [1, 1, 1], startLv: 0 },
   { key: 'snack',  zone: 'cafe', name: 'ตู้ขนม',            icon: '🍰', base: 12, per: 8,  max: 3, cost0: 600, sat: [3, 1, 1], startLv: 0, needZoneLv: 4 },
 ];
+// ---- pieces of the outer areas: the ground opens with the park level, then each piece is bought and levelled on its own
+// [piece key, name, icon, weight (price and income scale), note]
+const AREA_PIECES: Record<string, { lv: number; cost: number; inc: number; list: [string, string, string, number, string?][] }> = {
+  cafe: { lv: 4, cost: 2400, inc: 14, list: [['shop', 'ร้านกาแฟใหญ่', '🏠', 2, 'เจ้าของแวะซื้อกาแฟ'], ['tables1', 'โต๊ะร่ม ชุดที่ 1', '⛱️', 1, 'เจ้าของนั่งชิลได้'], ['tables2', 'โต๊ะร่ม ชุดที่ 2', '⛱️', 1.2, 'เจ้าของนั่งชิลได้'], ['tables3', 'โต๊ะร่ม ชุดที่ 3', '⛱️', 1.4, 'เจ้าของนั่งชิลได้'], ['kiosk', 'ร้านขนมหมา', '🦴', 1.6]] },
+  race: { lv: 6, cost: 7000, inc: 26, list: [['arch', 'ซุ้มเส้นชัย', '🏁', 1, 'มีแล้วหมาเริ่มแข่งวิ่ง'], ['stand', 'อัฒจันทร์', '🏟️', 1.6, 'เจ้าของนั่งเชียร์ได้'], ['flag', 'เสาธง', '🚩', .7]] },
+  water: { lv: 8, cost: 12000, inc: 38, list: [['umbrellas', 'ร่มกับผ้าเช็ดตัว', '⛱️', 1], ['palms', 'ต้นมะพร้าว', '🌴', 1.1], ['guard', 'เก้าอี้ไลฟ์การ์ด', '🛟', 1.2], ['castle', 'ปราสาททราย', '🏰', 1.3], ['boat', 'เรือยาง', '🚤', 1.6, 'หมางีบบนเรือได้'], ['floats', 'ห่วงยาง บอล และแพ', '🛟', 1.4]] },
+  agility: { lv: 10, cost: 20000, inc: 52, list: [['hurdles', 'รั้วกระโดด', '🚧', 1, 'หมาวิ่งเฉพาะด่านที่มีแล้ว'], ['tunnel', 'อุโมงค์', '🌀', 1.1], ['weave', 'เสาซิกแซก', '🎏', 1.2], ['tire', 'ห่วงกระโดด', '⭕', 1.2], ['aframe', 'ที่ลาดสามเหลี่ยม', '🔺', 1.3], ['walk', 'สะพานไต่', '🌉', 1.3], ['seesaw', 'กระดานหก', '⚖️', 1.4], ['tent', 'เต็นท์', '⛺', 1], ['board', 'ป้ายจับเวลา', '⏱️', 1.2], ['stand', 'อัฒจันทร์', '🏟️', 1.5]] },
+  festival: { lv: 12, cost: 34000, inc: 75, list: [['stage', 'เวทีกับที่นั่ง', '🎤', 1.6], ['treat', 'ร้านขนม', '🍪', 1], ['paint', 'ร้านวาดรูป', '🎨', 1.1], ['sticks', 'ตู้ Stick library', '🪵', 1], ['pit', 'บ่อบอล', '🟡', 1.4, 'หมาลงเล่นบ่อบอลได้'], ['wheel', 'ชิงช้าสวรรค์', '🎡', 2], ['lights', 'โคมไฟ', '🏮', .9]] },
+};
+for (const [area, A] of Object.entries(AREA_PIECES)) for (const [piece, name, icon, w, note] of A.list)
+  ITEMS.push({ key: `${area}_${piece}`, zone: 'park', name, icon, base: Math.round(A.inc * w), per: Math.round(A.inc * w * .6), max: 3, cost0: Math.round(A.cost * w / 100) * 100, sat: [2, 1, 1], startLv: 0, needPark: A.lv, area, piece, note });
+export const areaItems = (area: string) => ITEMS.filter(i => i.area === area);
+
 export const ZONES: Record<ZoneKey, { name: string; icon: string }> = {
   park: { name: 'สนามหญ้า', icon: '🌳' },
   cafe: { name: 'คาเฟ่เจ้าของ', icon: '☕' },
