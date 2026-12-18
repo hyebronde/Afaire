@@ -40,7 +40,7 @@ async function loadAll() {
     for (const a of AREAS.filter(q => BUILT.includes(q.key)))
         jobs.push(fetch(`${artFile(a.key)}.json`).then(r => r.ok ? r.json() : null).then(j => { if (!j)
             return; AART[a.key] = j; for (const st of j.seats ?? [])
-            SEATS.push({ x: st[0], y: st[1], z: st[2], flip: st[0] > RC.x, taken: null, layer: 'area_' + a.key, need: () => g.park >= a.lv }); return Promise.all([load('A_' + a.key, `${artFile(a.key)}.webp`), load('AO_' + a.key, `${artFile(a.key)}_occ.webp`)]).then(() => { }); }).catch(() => { }));
+            SEATS.push({ x: st[0], y: st[1], z: st[2], flip: st[3] !== undefined ? !!st[3] : st[0] > RC.x, taken: null, layer: 'area_' + a.key, need: () => g.park >= a.lv }); return Promise.all([load('A_' + a.key, `${artFile(a.key)}.webp`), load('AO_' + a.key, `${artFile(a.key)}_occ.webp`)]).then(() => { }); }).catch(() => { }));
     await Promise.all(jobs);
 }
 // ---------- state
@@ -449,6 +449,25 @@ function planDog(d) {
     const open = AREAS.filter(a => g.park >= a.lv);
     if (open.length && rnd() < .25) {
         const a = open[Math.floor(rnd() * open.length)];
+        if (a.key === 'cafe' && XMAS && AART.cafe && rnd() < .55) { // December: play in the snow by the snowman
+            if (rnd() < .5) {
+                const ang = rnd() * 6.283;
+                goTo(d, SNOWMAN[0] + Math.cos(ang) * 1.6, SNOWMAN[1] + Math.sin(ang) * 1.2);
+                d.mode = 'run';
+                d.around = SNOWMAN;
+                d.loops = 3 + Math.floor(rnd() * 3);
+                return;
+            }
+            const spots = [[-1.6, -.8], [1.6, -.8], [0, -1.4]].map(o => [SNOWMAN[0] + o[0], SNOWMAN[1] + o[1]]).filter(p => ![...dogs.values()].some(q => q !== d && q.act === 'snow' && Math.hypot(q.tx - p[0], q.ty - p[1]) < 1));
+            if (spots.length) {
+                const p = spots[Math.floor(rnd() * spots.length)];
+                d.act = 'snow';
+                d.ph = 0;
+                goTo(d, p[0], p[1]);
+                d.mode = 'walk';
+                return;
+            }
+        }
         if (a.key === 'agility' && AART.agility && !courseBy && rnd() < .75) {
             courseBy = d.k;
             d.act = 'course';
@@ -706,6 +725,7 @@ const COURSE = (() => {
     return K.map((k, i) => ({ a: P[i], b: P[i + 1], k, v: V[k] }));
 })();
 let courseBy = null;
+const SNOWMAN = [30.9, 17.2]; // pp_xmas snowman on its drift (café plaza, December)
 // height of the paws above the lawn, sideways sway (weave) and hidden (tunnel) along a segment, t in 0..1
 function segFx(s, t) {
     const tri = 1 - Math.abs(2 * t - 1);
@@ -838,6 +858,22 @@ function endAct(d) { d.act = undefined; d.pass = undefined; d.ph = 0; d.mode = '
 // returns true while the activity drives the dog this frame
 function actDog(d, t, dt) {
     const walkPose = () => Math.floor(d.phase) % 2 ? 'walkB' : 'walkA';
+    if (d.act === 'snow') {
+        if (d.ph === 0) {
+            if (step(d, 1.5, dt)) {
+                d.ph = 1;
+                d.actUntil = t + 4500 + rnd() * 3000;
+                d.flip = d.x > SNOWMAN[0];
+            }
+            else
+                d.pose = walkPose();
+            return;
+        }
+        d.pose = 'stand';
+        if (t > (d.actUntil ?? 0))
+            endAct(d);
+        return;
+    }
     if (d.act === 'course') {
         if (d.ph === 0) {
             if (step(d, 1.6, dt)) {
@@ -945,6 +981,11 @@ function actDog(d, t, dt) {
     }
     if (d.act === 'swim' || d.act === 'mud' || d.act === 'sea' || d.act === 'pit') {
         const E = d.act === 'swim' ? POOL : d.act === 'sea' ? SEA : d.act === 'pit' ? PIT : MUD;
+        if (d.ph === 1 && !inEll(E, d.x, d.y, 2.6)) {
+            d.pass = undefined;
+            endAct(d);
+            return;
+        } // pulled away (an event, a race): give up the swim instead of crossing the map with water rights
         if (d.ph === 0) {
             if (step(d, 1.5, dt)) {
                 d.ph = 1;
@@ -1964,6 +2005,71 @@ function addXp(n) {
     }
 }
 function evIcon(ev) { return ev.type === 'fight' ? ['💢', 'แตะแยก!'] : ev.type === 'sick' ? ['🤒', 'แตะช่วย'] : ev.type === 'lost' ? (ev.ph === 1 ? ['🥺', 'ลากไปหาเจ้าของ'] : ['', '']) : ev.need !== undefined ? [VIP_NEEDS[ev.need], 'แตะดูแล'] : ['', '']; }
+// a job off screen gets a pointer at the edge of the free area: tap it to fly there
+function evWhere(ev) { const a = dogs.get(ev.a); if (!a)
+    return null; if (ev.type === 'fight') {
+    const b = dogs.get(ev.b);
+    if (b)
+        return [(a.x + b.x) / 2, (a.y + b.y) / 2];
+} return [a.x, a.y]; }
+function goToEv(ev) {
+    const p = evWhere(ev);
+    if (!p)
+        return;
+    const from = [cam.x, cam.y], s0 = cam.s, s1 = Math.max(cam.s, .45);
+    const [bx, by] = B(p[0], p[1]);
+    const t0 = performance.now();
+    const step = () => { const k = Math.min(1, (performance.now() - t0) / 450), e = k * k * (3 - 2 * k); cam.x = from[0] + (bx - from[0]) * e; cam.y = from[1] + (by - from[1]) * e; cam.s = s0 + (s1 - s0) * e; clampCam(); if (k < 1)
+        requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+}
+function drawEvPointers(t) {
+    for (const ev of evs) {
+        if (ev.type === 'fight' && ev.ph === 0)
+            continue;
+        const p = evWhere(ev);
+        if (!p)
+            continue;
+        const [ic] = evIcon(ev);
+        if (!ic)
+            continue;
+        const [X, Y] = W2S(p[0], p[1], 1.1);
+        const L = UIL + 30, Rr = UIR - 30, T = UIT + 34, Bm = UIB - 30;
+        if (X > L && X < Rr && Y > T && Y < Bm)
+            continue; // on screen: its own bubble shows
+        const cx = (L + Rr) / 2, cy = (T + Bm) / 2, dx = X - cx, dy = Y - cy;
+        const k = Math.min((Rr - cx) / Math.max(1e-3, Math.abs(dx)), (Bm - cy) / Math.max(1e-3, Math.abs(dy)));
+        const PX = cx + dx * k, PY = cy + dy * k, ang = Math.atan2(dy, dx), pulse = 1 + .08 * Math.sin(t / 180);
+        ctx.save();
+        ctx.translate(PX, PY);
+        ctx.fillStyle = '#FF8A3C';
+        ctx.shadowColor = 'rgba(0,0,0,.25)';
+        ctx.shadowBlur = 8;
+        ctx.save();
+        ctx.rotate(ang);
+        ctx.beginPath();
+        ctx.moveTo(30 * pulse, 0);
+        ctx.lineTo(14, -11);
+        ctx.lineTo(14, 11);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        ctx.beginPath();
+        ctx.arc(0, 0, 21 * pulse, 0, 6.283);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(0, 0, 17 * pulse, 0, 6.283);
+        ctx.fill();
+        ctx.font = '19px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(ic, 0, 1);
+        ctx.restore();
+        hits.push({ kind: 'evgo', id: String(ev.id), x: PX - 28, y: PY - 28, w: 56, h: 56 });
+    }
+}
 function drawEvents(t) {
     for (const ev of evs) {
         const [ic, tip] = evIcon(ev);
@@ -2138,6 +2244,7 @@ function newbieSheet() {
     return `<h3>ภารกิจมือใหม่</h3><div class="sub">ทำทีละข้อ ได้เงินทุกข้อ ครบแล้วรับโบนัสก้อนใหญ่</div>
     <div class="nbhero"><div class="big">🎁</div><div style="flex:1"><b>ครบ ${NEWBIE.length} ข้อ รับ ${fmt(NEWBIE_BONUS)}</b><span>ทำไปแล้ว ${n.done.length}/${NEWBIE.length}</span></div>${all ? `<button class="btn ok" data-act="nbbonus">รับโบนัส</button>` : ''}</div>${rows}`;
 }
+function urgentEv() { return [...evs].filter(e => !(e.type === 'fight' && e.ph === 0) && !(e.type === 'lost' && e.ph === 0)).sort((a, b) => a.until - b.until)[0]; }
 function helperHud(t) {
     const el2 = $('#helper');
     if (!g.my) {
@@ -2145,13 +2252,13 @@ function helperHud(t) {
         return;
     }
     el2.style.display = '';
-    const urgent = [...evs].filter(e => !(e.type === 'fight' && e.ph === 0) && !(e.type === 'lost' && e.ph === 0)).sort((a, b) => a.until - b.until)[0];
+    const urgent = urgentEv();
     let h;
     if (urgent) {
         const left = Math.max(0, Math.ceil((urgent.until - t) / 1000));
         const nm = DOGS[urgent.a]?.name ?? '';
         const txt = urgent.type === 'fight' ? '💢 หมาทะเลาะกัน · แตะแยก' : urgent.type === 'sick' ? `🤒 ${nm} ไม่สบาย · แตะช่วย` : urgent.type === 'lost' ? `🧭 ${nm} หลงทาง · ลากไปหาเจ้าของ` : `👑 VIP ${nm} · ดูแล ${urgent.done ?? 0}/${VIP_NEEDS.length}`;
-        h = `<span class="ev">${txt} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span>`;
+        h = `<span class="ev">${txt} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span><em>ไปดู ›</em>`;
     }
     else {
         const lv = g.my.lv, lo = HELPER_XP[lv - 1] ?? 0, hi = HELPER_XP[lv] ?? lo + 100;
@@ -2519,8 +2626,11 @@ function bindMyDog() {
         toast(cost ? `ใส่ปลอกคอใหม่แล้ว · ใช้ ${fmt(cost)}` : 'ใส่ปลอกคอแล้ว');
         mdRender();
     });
-    $('#helper').addEventListener('click', () => { if (g.my)
-        openMyDog(); });
+    $('#helper').addEventListener('click', () => { if (!g.my)
+        return; const u = urgentEv(); if (u) {
+        goToEv(u);
+        return;
+    } openMyDog(); });
 }
 let lastAdopt = 0;
 function frame(t) {
@@ -2804,6 +2914,8 @@ function drawAreas() {
     }
 }
 function areaSign(a, locked, wy) {
+    if (!locked && cam.s >= .3)
+        return; // up close the area speaks for itself; its name only shows on the zoomed-out map, never over the snowman or the tables
     const [X0, Y0] = W2S(a.c[0], wy);
     if (X0 < -200 || X0 > VW + 200 || Y0 < -60 || Y0 > VH + 60)
         return;
@@ -3052,6 +3164,9 @@ function draw(t) {
                         pose = 'sleep';
                         fx = { ...fx, z: BOAT.z };
                     }
+                    else if (d.act === 'snow' && d.ph === 1) {
+                        pose = frameOf(d.k, Math.floor(t / 380) % 2 ? 'rollB' : 'rollA', d.pose);
+                    }
                     else if (inMud) {
                         pose = frameOf(d.k, Math.floor(t / 520) % 2 ? 'rollB' : 'rollA', d.pose);
                         fx = { ...fx, z: MUD_Z };
@@ -3106,6 +3221,7 @@ function draw(t) {
         f();
     drawRaceSign(t);
     drawEvents(t);
+    drawEvPointers(t);
     if (g.lv.lights)
         lights(t);
     if (g.cafe)
@@ -3150,7 +3266,10 @@ function toast(msg) {
     const t = $('#toast');
     const cb = document.querySelector('#hud .cap')?.getBoundingClientRect();
     if (cb && cb.height)
-        t.style.top = (cb.bottom + 8) + 'px'; // always just under the top card, which grows with the helper and newbie rows
+        t.style.top = (cb.bottom + 8) + 'px';
+    const mod = document.querySelector('#mydog.on .card, #adopt.on .card');
+    if (mod)
+        t.style.top = (mod.getBoundingClientRect().bottom + 10) + 'px'; // a window is open: show the message under it, not over its top   // always just under the top card, which grows with the helper and newbie rows
     t.textContent = msg;
     t.classList.add('on');
     clearTimeout(t._h);
@@ -3196,7 +3315,16 @@ function placeOverlays() {
         } // its place is off screen: no floating bubble at the edge
         b.style.display = 'flex';
         const hw = (b.offsetWidth || 80) / 2 + 6; // keep the whole bubble on screen and clear of the bars
-        const X = Math.max(UIL + hw, Math.min(UIR - hw, X0)), Y = Math.max(UIT + (b.offsetHeight || 40) + 6, Math.min(UIB - 6, Y0));
+        const X = Math.max(UIL + hw, Math.min(UIR - hw, X0));
+        let Y = Math.max(UIT + (b.offsetHeight || 40) + 6, Math.min(UIB - 6, Y0));
+        for (const ev of evs) {
+            const p = evWhere(ev);
+            if (!p)
+                continue;
+            const [EX, EY] = W2S(p[0], p[1], 1.1);
+            if (Math.abs(EX - X) < hw + 26 && Y > EY - 50 && Y - (b.offsetHeight || 40) < EY + 26)
+                Y = EY - 50;
+        } // never sit on a job's icon
         b.style.left = X + 'px';
         b.style.top = Y + 'px';
         b.classList.toggle('full', g.pending[z] >= S.zoneRate(g, z) * OFFLINE_CAP_MIN * .999);
@@ -3609,6 +3737,12 @@ function tap(x, y) {
     const hit = [...hits].reverse().find(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h);
     if (!hit)
         return;
+    if (hit.kind === 'evgo') {
+        const ev = evs.find(e => e.id === +hit.id);
+        if (ev)
+            goToEv(ev);
+        return;
+    }
     if (hit.kind === 'ev') {
         evTap(+hit.id);
         return;

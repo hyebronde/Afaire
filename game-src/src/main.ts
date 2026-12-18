@@ -26,7 +26,7 @@ async function loadAll() {
     for (let j = 0; j * 1024 < KING.res[1]; j++) for (let i = 0; i * 1024 < KING.res[0]; i++) jobs.push(load(`K_${j}_${i}`, `g3/K_${j}_${i}.webp`)); }
   for (const k in META.chars) jobs.push(load('S_' + k, `g3/S_${k}.webp`));
   // built-out areas: a lawn patch drawn over the kingdom map once open, plus cut-outs of tall things for depth sorting
-  for (const a of AREAS.filter(q => BUILT.includes(q.key))) jobs.push(fetch(`${artFile(a.key)}.json`).then(r => r.ok ? r.json() : null).then(j => { if (!j) return; AART[a.key] = j; for (const st of j.seats ?? []) SEATS.push({ x: st[0], y: st[1], z: st[2], flip: st[0] > RC.x, taken: null, layer: 'area_' + a.key, need: () => g.park >= a.lv }); return Promise.all([load('A_' + a.key, `${artFile(a.key)}.webp`), load('AO_' + a.key, `${artFile(a.key)}_occ.webp`)]).then(() => {}); }).catch(() => {}));
+  for (const a of AREAS.filter(q => BUILT.includes(q.key))) jobs.push(fetch(`${artFile(a.key)}.json`).then(r => r.ok ? r.json() : null).then(j => { if (!j) return; AART[a.key] = j; for (const st of j.seats ?? []) SEATS.push({ x: st[0], y: st[1], z: st[2], flip: st[3] !== undefined ? !!st[3] : st[0] > RC.x, taken: null, layer: 'area_' + a.key, need: () => g.park >= a.lv }); return Promise.all([load('A_' + a.key, `${artFile(a.key)}.webp`), load('AO_' + a.key, `${artFile(a.key)}_occ.webp`)]).then(() => {}); }).catch(() => {}));
   await Promise.all(jobs);
 }
 
@@ -209,7 +209,7 @@ const SEATS: Seat[] = [
 // ---------- agents
 let rs = 7; const rnd = () => (rs = rs * 16807 % 2147483647) / 2147483647;
 type DogPose = 'stand' | 'walkA' | 'walkB' | 'run' | 'sniff' | 'sleep';
-interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number]; toy?: boolean; wp?: [number, number][]; pass?: string; act?: 'swim' | 'mud' | 'bath' | 'sea' | 'boat' | 'pit' | 'course'; seg?: number; segT?: number; cz?: number; ph?: number; actUntil?: number; dirty?: boolean; hidden?: boolean; shine?: number; race?: boolean; rb?: number; ev?: number; vip?: boolean }
+interface Dog { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'rest' | 'leave'; pose: DogPose; wait: number; flip: boolean; phase: number; since: number; loops: number; around?: [number, number]; toy?: boolean; wp?: [number, number][]; pass?: string; act?: 'swim' | 'mud' | 'bath' | 'sea' | 'boat' | 'pit' | 'course' | 'snow'; seg?: number; segT?: number; cz?: number; ph?: number; actUntil?: number; dirty?: boolean; hidden?: boolean; shine?: number; race?: boolean; rb?: number; ev?: number; vip?: boolean }
 interface Owner { k: DogKey; x: number; y: number; tx: number; ty: number; mode: 'walk' | 'run' | 'stand' | 'sit' | 'leave'; act: 'follow' | 'sit' | 'play' | 'cafe' | 'leave' | 'wade' | 'cheer' | 'watch'; until: number; flip: boolean; phase: number; seat: Seat | null; wp?: [number, number][]; pass?: string; sipAt?: number; race?: boolean; ev?: number }
 const dogs = new Map<DogKey, Dog>(); const owners = new Map<DogKey, Owner>();
 const GATE: [number, number] = [0, -16.9];
@@ -230,6 +230,10 @@ function planDog(d: Dog) {
   if (prof.style === 'edge') { for (let i = 0; i < 20; i++) { const a = rnd() * 6.283, rr = 6.4 + rnd() * 2.4; const x = Math.cos(a) * rr, y = .56 + Math.sin(a) * rr; if (free(x, y)) { goTo(d, x, y); break; } } d.mode = 'walk'; return; }
   const open = AREAS.filter(a => g.park >= a.lv);
   if (open.length && rnd() < .25) { const a = open[Math.floor(rnd() * open.length)];
+    if (a.key === 'cafe' && XMAS && AART.cafe && rnd() < .55) {          // December: play in the snow by the snowman
+      if (rnd() < .5) { const ang = rnd() * 6.283; goTo(d, SNOWMAN[0] + Math.cos(ang) * 1.6, SNOWMAN[1] + Math.sin(ang) * 1.2); d.mode = 'run'; d.around = SNOWMAN; d.loops = 3 + Math.floor(rnd() * 3); return; }
+      const spots = [[-1.6, -.8], [1.6, -.8], [0, -1.4]].map(o => [SNOWMAN[0] + o[0], SNOWMAN[1] + o[1]]).filter(p => ![...dogs.values()].some(q => q !== d && q.act === 'snow' && Math.hypot(q.tx - p[0], q.ty - p[1]) < 1));
+      if (spots.length) { const p = spots[Math.floor(rnd() * spots.length)]; d.act = 'snow'; d.ph = 0; goTo(d, p[0], p[1]); d.mode = 'walk'; return; } }
     if (a.key === 'agility' && AART.agility && !courseBy && rnd() < .75) { courseBy = d.k; d.act = 'course'; d.ph = 0; goTo(d, COURSE[0].a[0], COURSE[0].a[1]); d.mode = 'walk'; return; }
     if (a.key === 'agility' && AART.agility) { const sp = AG_SPOTS[Math.floor(rnd() * AG_SPOTS.length)]; goTo(d, sp[0] + (rnd() - .5) * 2, sp[1] - 1.4); d.mode = 'run'; d.around = sp; d.loops = 2 + Math.floor(rnd() * 3); return; }
     if (a.key === 'festival' && pitOpen() && !d.dirty && rnd() < .5 && inPit() < PIT_MAX) { d.act = 'pit'; d.ph = 0; goTo(d, ...edgeNear(PIT, d.x, d.y, 1.45)); d.mode = 'walk'; return; }
@@ -326,6 +330,7 @@ const COURSE: Seg[] = (() => {
   return K.map((k, i) => ({ a: P[i], b: P[i + 1], k, v: V[k] }));
 })();
 let courseBy: DogKey | null = null;
+const SNOWMAN: [number, number] = [30.9, 17.2];       // pp_xmas snowman on its drift (café plaza, December)
 // height of the paws above the lawn, sideways sway (weave) and hidden (tunnel) along a segment, t in 0..1
 function segFx(s: Seg, t: number): { z: number; side: number; hide: boolean } {
   const tri = 1 - Math.abs(2 * t - 1);
@@ -390,6 +395,10 @@ function endAct(d: Dog) { d.act = undefined; d.pass = undefined; d.ph = 0; d.mod
 // returns true while the activity drives the dog this frame
 function actDog(d: Dog, t: number, dt: number) {
   const walkPose = (): DogPose => Math.floor(d.phase) % 2 ? 'walkB' : 'walkA';
+  if (d.act === 'snow') {
+    if (d.ph === 0) { if (step(d, 1.5, dt)) { d.ph = 1; d.actUntil = t + 4500 + rnd() * 3000; d.flip = d.x > SNOWMAN[0]; } else d.pose = walkPose(); return; }
+    d.pose = 'stand'; if (t > (d.actUntil ?? 0)) endAct(d); return;
+  }
   if (d.act === 'course') {
     if (d.ph === 0) { if (step(d, 1.6, dt)) { d.ph = 1; d.seg = 0; d.segT = 0; d.pass = 'course'; d.wait = .6; } else d.pose = walkPose(); return; }
     if (d.ph === 1) {
@@ -414,6 +423,7 @@ function actDog(d: Dog, t: number, dt: number) {
   }
   if (d.act === 'swim' || d.act === 'mud' || d.act === 'sea' || d.act === 'pit') {
     const E = d.act === 'swim' ? POOL : d.act === 'sea' ? SEA : d.act === 'pit' ? PIT : MUD;
+    if (d.ph === 1 && !inEll(E, d.x, d.y, 2.6)) { d.pass = undefined; endAct(d); return; }     // pulled away (an event, a race): give up the swim instead of crossing the map with water rights
     if (d.ph === 0) { if (step(d, 1.5, dt)) { d.ph = 1; d.pass = d.act === 'swim' ? 'pool' : d.act === 'sea' ? 'sea' : d.act === 'pit' ? 'pit' : 'mud'; goTo(d, ...(E === SEA ? seaPt(.8) : ellPt(E, .55))); d.actUntil = t + (d.act === 'mud' ? 6000 + rnd() * 4000 : 9000 + rnd() * 6000); } else d.pose = walkPose(); return; }
     if (d.ph === 1) {                                  // inside: paddle around, or roll in the mud
       if (t > (d.actUntil ?? 0)) { d.ph = 2; goTo(d, ...edgeNear(E, d.x, d.y)); if (d.act === 'mud') d.dirty = true; return; }
@@ -732,6 +742,24 @@ function addXp(n: number) {
     setTimeout(() => toast(`🎉 ${g.my!.name} เป็นผู้ช่วย Lv.${g.my!.lv} · รายได้สนาม +${S.helperPct(g)}%${unlock.length ? ' · เปิด' + unlock.join(', ') : ''}`), 2700); }
 }
 function evIcon(ev: Ev): [string, string] { return ev.type === 'fight' ? ['💢', 'แตะแยก!'] : ev.type === 'sick' ? ['🤒', 'แตะช่วย'] : ev.type === 'lost' ? (ev.ph === 1 ? ['🥺', 'ลากไปหาเจ้าของ'] : ['', '']) : ev.need !== undefined ? [VIP_NEEDS[ev.need], 'แตะดูแล'] : ['', '']; }
+// a job off screen gets a pointer at the edge of the free area: tap it to fly there
+function evWhere(ev: Ev): [number, number] | null { const a = dogs.get(ev.a); if (!a) return null; if (ev.type === 'fight') { const b = dogs.get(ev.b!); if (b) return [(a.x + b.x) / 2, (a.y + b.y) / 2]; } return [a.x, a.y]; }
+function goToEv(ev: Ev) { const p = evWhere(ev); if (!p) return; const from = [cam.x, cam.y], s0 = cam.s, s1 = Math.max(cam.s, .45); const [bx, by] = B(p[0], p[1]); const t0 = performance.now();
+  const step = () => { const k = Math.min(1, (performance.now() - t0) / 450), e = k * k * (3 - 2 * k); cam.x = from[0] + (bx - from[0]) * e; cam.y = from[1] + (by - from[1]) * e; cam.s = s0 + (s1 - s0) * e; clampCam(); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); }
+function drawEvPointers(t: number) {
+  for (const ev of evs) {
+    if (ev.type === 'fight' && ev.ph === 0) continue; const p = evWhere(ev); if (!p) continue; const [ic] = evIcon(ev); if (!ic) continue;
+    const [X, Y] = W2S(p[0], p[1], 1.1); const L = UIL + 30, Rr = UIR - 30, T = UIT + 34, Bm = UIB - 30;
+    if (X > L && X < Rr && Y > T && Y < Bm) continue;                                // on screen: its own bubble shows
+    const cx = (L + Rr) / 2, cy = (T + Bm) / 2, dx = X - cx, dy = Y - cy; const k = Math.min((Rr - cx) / Math.max(1e-3, Math.abs(dx)), (Bm - cy) / Math.max(1e-3, Math.abs(dy)));
+    const PX = cx + dx * k, PY = cy + dy * k, ang = Math.atan2(dy, dx), pulse = 1 + .08 * Math.sin(t / 180);
+    ctx.save(); ctx.translate(PX, PY); ctx.fillStyle = '#FF8A3C'; ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowBlur = 8;
+    ctx.save(); ctx.rotate(ang); ctx.beginPath(); ctx.moveTo(30 * pulse, 0); ctx.lineTo(14, -11); ctx.lineTo(14, 11); ctx.closePath(); ctx.fill(); ctx.restore();
+    ctx.beginPath(); ctx.arc(0, 0, 21 * pulse, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, 17 * pulse, 0, 6.283); ctx.fill();
+    ctx.font = '19px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(ic, 0, 1); ctx.restore();
+    hits.push({ kind: 'evgo', id: String(ev.id), x: PX - 28, y: PY - 28, w: 56, h: 56 });
+  }
+}
 function drawEvents(t: number) {
   for (const ev of evs) {
     const [ic, tip] = evIcon(ev); if (!ic) continue; if (ev.type === 'fight' && ev.ph === 0) continue;
@@ -786,13 +814,14 @@ function newbieSheet() {
   return `<h3>ภารกิจมือใหม่</h3><div class="sub">ทำทีละข้อ ได้เงินทุกข้อ ครบแล้วรับโบนัสก้อนใหญ่</div>
     <div class="nbhero"><div class="big">🎁</div><div style="flex:1"><b>ครบ ${NEWBIE.length} ข้อ รับ ${fmt(NEWBIE_BONUS)}</b><span>ทำไปแล้ว ${n.done.length}/${NEWBIE.length}</span></div>${all ? `<button class="btn ok" data-act="nbbonus">รับโบนัส</button>` : ''}</div>${rows}`;
 }
+function urgentEv() { return [...evs].filter(e => !(e.type === 'fight' && e.ph === 0) && !(e.type === 'lost' && e.ph === 0)).sort((a, b) => a.until - b.until)[0]; }
 function helperHud(t: number) {
   const el2 = $('#helper'); if (!g.my) { el2.style.display = 'none'; return; } el2.style.display = '';
-  const urgent = [...evs].filter(e => !(e.type === 'fight' && e.ph === 0) && !(e.type === 'lost' && e.ph === 0)).sort((a, b) => a.until - b.until)[0];
+  const urgent = urgentEv();
   let h: string;
   if (urgent) { const left = Math.max(0, Math.ceil((urgent.until - t) / 1000)); const nm = DOGS[urgent.a]?.name ?? '';
     const txt = urgent.type === 'fight' ? '💢 หมาทะเลาะกัน · แตะแยก' : urgent.type === 'sick' ? `🤒 ${nm} ไม่สบาย · แตะช่วย` : urgent.type === 'lost' ? `🧭 ${nm} หลงทาง · ลากไปหาเจ้าของ` : `👑 VIP ${nm} · ดูแล ${urgent.done ?? 0}/${VIP_NEEDS.length}`;
-    h = `<span class="ev">${txt} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span>`; }
+    h = `<span class="ev">${txt} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span><em>ไปดู ›</em>`; }
   else { const lv = g.my.lv, lo = HELPER_XP[lv - 1] ?? 0, hi = HELPER_XP[lv] ?? lo + 100; const pct = Math.min(100, (g.my.xp - lo) / (hi - lo) * 100);
     h = `<span>🐶 ${esc(g.my.name)} · Lv.${lv} · ⭐ ${g.my.xp}/${hi}</span><i class="bar"><b style="width:${pct}%"></b></i><em>แต่ง ›</em>`; }
   if (el2.dataset.h !== h) { el2.innerHTML = h; el2.dataset.h = h; }
@@ -927,7 +956,7 @@ function bindMyDog() {
     g.money -= cost; g.my.own = [...(g.my.own ?? []), ...need.map(gk => gk + ':' + (t as any)[gk])]; g.my.collar = { ...t }; save();
     myDog && (IMG.S_me = mySheet(g.my.k, g.my.tint, g.my.collar) as any); if (myDog) myDog.shine = performance.now() + 1800;
     if (cost) sfxCoin(); toast(cost ? `ใส่ปลอกคอใหม่แล้ว · ใช้ ${fmt(cost)}` : 'ใส่ปลอกคอแล้ว'); mdRender(); });
-  $('#helper').addEventListener('click', () => { if (g.my) openMyDog(); });
+  $('#helper').addEventListener('click', () => { if (!g.my) return; const u = urgentEv(); if (u) { goToEv(u); return; } openMyDog(); });
 }
 let lastAdopt = 0;
 function frame(t: number) {
@@ -1050,6 +1079,7 @@ function drawAreas() {
   }
 }
 function areaSign(a: typeof AREAS[number], locked: boolean, wy: number) {
+  if (!locked && cam.s >= .3) return;    // up close the area speaks for itself; its name only shows on the zoomed-out map, never over the snowman or the tables
   const [X0, Y0] = W2S(a.c[0], wy); if (X0 < -200 || X0 > VW + 200 || Y0 < -60 || Y0 > VH + 60) return;
   const label = locked ? `🔒 ${a.name} · สนาม Lv.${a.lv}` : a.name;
   ctx.font = '600 13px -apple-system,sans-serif'; const tw = ctx.measureText(label).width + 22;
@@ -1145,6 +1175,7 @@ function draw(t: number) {
     else if (d.act === 'course' && d.ph === 1 && d.cz) { fx = { ...fx, z: GROUND + d.cz, shadowZ: (COURSE[d.seg ?? 0]?.k === 'aframe' || COURSE[d.seg ?? 0]?.k === 'walk' || COURSE[d.seg ?? 0]?.k === 'seesaw') ? GROUND + d.cz : GROUND }; }
     else if (d.act === 'pit' && inEll(PIT, d.x, d.y, 1.05)) { pose = frameOf(d.k, Math.floor(t / 420) % 2 ? 'swimA' : 'swimB', d.pose); const hM = META.chars[d.k].ay / 144; fx = { ...fx, z: PIT_TOP - hM * .38, cutZ: PIT_TOP }; }
     else if (d.act === 'boat' && d.ph === 3) { pose = 'sleep'; fx = { ...fx, z: BOAT.z }; }
+    else if (d.act === 'snow' && d.ph === 1) { pose = frameOf(d.k, Math.floor(t / 380) % 2 ? 'rollB' : 'rollA', d.pose); }
     else if (inMud) { pose = frameOf(d.k, Math.floor(t / 520) % 2 ? 'rollB' : 'rollA', d.pose); fx = { ...fx, z: MUD_Z }; }
     else if (d.pose === 'sniff' && d.toy) pose = frameOf(d.k, two ? 'toyB' : 'toyA', 'sniff');
     const r = drawChar(d.k, pose, d.x, d.y, d.flip, lift, fx);
@@ -1164,7 +1195,7 @@ function draw(t: number) {
     if (r && sip && !real) emojiAt('☕', r, t, 1); if (r) { hits.push({ kind: 'owner', id: o.k, ...r }); charRects.push({ ...r, wy: o.y }); } } });
   items.sort((a, b) => b.y - a.y).forEach(i => i.f());
   for (const f of LATE) f();
-  drawRaceSign(t); drawEvents(t);
+  drawRaceSign(t); drawEvents(t); drawEvPointers(t);
   if (g.lv.lights) lights(t);
   if (g.cafe) steam(t);
   placeOverlays();
@@ -1183,7 +1214,7 @@ const $ = (s: string) => document.querySelector(s) as HTMLElement;
 const fmt = (n: number) => '฿' + Math.floor(n).toLocaleString('en-US');
 const rate = (n: number) => '฿' + (Math.round(n * 10) / 10).toLocaleString('en-US');
 function el(html: string) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild as HTMLElement; }
-function toast(msg: string) { const t = $('#toast'); const cb = (document.querySelector('#hud .cap') as HTMLElement | null)?.getBoundingClientRect(); if (cb && cb.height) t.style.top = (cb.bottom + 8) + 'px';   // always just under the top card, which grows with the helper and newbie rows
+function toast(msg: string) { const t = $('#toast'); const cb = (document.querySelector('#hud .cap') as HTMLElement | null)?.getBoundingClientRect(); if (cb && cb.height) t.style.top = (cb.bottom + 8) + 'px'; const mod = document.querySelector('#mydog.on .card, #adopt.on .card') as HTMLElement | null; if (mod) t.style.top = (mod.getBoundingClientRect().bottom + 10) + 'px';   // a window is open: show the message under it, not over its top   // always just under the top card, which grows with the helper and newbie rows
   t.textContent = msg; t.classList.add('on'); clearTimeout((t as any)._h); (t as any)._h = setTimeout(() => t.classList.remove('on'), 2600); }
 function floatAt(text: string, X: number, Y: number) { const f = el(`<div class="float">${text}</div>`); f.style.left = X + 'px'; f.style.top = (Y - 30) + 'px'; $('#stage').appendChild(f); setTimeout(() => f.remove(), 1200); }
 const THUMB: Record<string, string> = {};
@@ -1205,7 +1236,9 @@ function placeOverlays() {
     if (p < 1 || (z === 'cafe' && !g.cafe)) { b.style.display = 'none'; continue; }
     const [X0, Y0] = coinAt(z); if (X0 < -30 || X0 > VW + 30 || Y0 < -30 || Y0 > VH + 60) { b.style.display = 'none'; continue; }   // its place is off screen: no floating bubble at the edge
     b.style.display = 'flex'; const hw = (b.offsetWidth || 80) / 2 + 6;   // keep the whole bubble on screen and clear of the bars
-    const X = Math.max(UIL + hw, Math.min(UIR - hw, X0)), Y = Math.max(UIT + (b.offsetHeight || 40) + 6, Math.min(UIB - 6, Y0)); b.style.left = X + 'px'; b.style.top = Y + 'px';
+    const X = Math.max(UIL + hw, Math.min(UIR - hw, X0)); let Y = Math.max(UIT + (b.offsetHeight || 40) + 6, Math.min(UIB - 6, Y0));
+    for (const ev of evs) { const p = evWhere(ev); if (!p) continue; const [EX, EY] = W2S(p[0], p[1], 1.1); if (Math.abs(EX - X) < hw + 26 && Y > EY - 50 && Y - (b.offsetHeight || 40) < EY + 26) Y = EY - 50; }   // never sit on a job's icon
+    b.style.left = X + 'px'; b.style.top = Y + 'px';
     b.classList.toggle('full', g.pending[z] >= S.zoneRate(g, z) * OFFLINE_CAP_MIN * .999); b.querySelector('b')!.textContent = fmt(p);
   }
   const rv = $('#review'); const t = performance.now();
@@ -1341,6 +1374,7 @@ let tipDog: DogKey | null = null;
 function tap(x: number, y: number) {
   $('#tip').classList.remove('on'); tipDog = null;
   const hit = [...hits].reverse().find(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h); if (!hit) return;
+  if (hit.kind === 'evgo') { const ev = evs.find(e => e.id === +hit.id); if (ev) goToEv(ev); return; }
   if (hit.kind === 'ev') { evTap(+hit.id); return; }
   if (hit.kind === 'lost') { toast('ลากน้องไปหาเจ้าของที่มี ❓ เหนือหัว'); return; }
   if (hit.kind === 'me' && g.my) { openMyDog(); return; }
