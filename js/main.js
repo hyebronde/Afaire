@@ -2348,6 +2348,7 @@ function openAdopt(edit) {
     $('#adopt-go').textContent = edit ? 'บันทึก' : 'รับเลี้ยง 🐾';
     $('#adopt .x').style.display = edit ? '' : 'none';
     renderAdopt();
+    hideToast();
     $('#adopt').classList.add('on');
 }
 function renderAdopt() {
@@ -2513,7 +2514,7 @@ function mySheet(base, tint, col) {
 // the "my dog" window
 let mdTry = null;
 function openMyDog() { if (!g.my)
-    return; mdTry = { ...myCollar() }; mdRender(); $('#mydog').classList.add('on'); }
+    return; hideToast(); mdTry = { ...myCollar() }; mdRender(); $('#mydog').classList.add('on'); }
 function mdRender() {
     if (!g.my || !$('#mydog').classList.contains('on') && mdTry === null)
         return;
@@ -3368,15 +3369,20 @@ function toast(msg) {
     const t = $('#toast');
     const cb = document.querySelector('#hud .cap')?.getBoundingClientRect();
     if (cb && cb.height)
-        t.style.top = (cb.bottom + 8) + 'px';
+        t.style.top = (cb.bottom + 8) + 'px'; // always just under the top card, which grows with the helper and newbie rows
     const mod = document.querySelector('#mydog.on .card, #adopt.on .card');
-    if (mod)
-        t.style.top = (mod.getBoundingClientRect().bottom + 10) + 'px'; // a window is open: show the message under it, not over its top   // always just under the top card, which grows with the helper and newbie rows
+    if (mod) {
+        const r = mod.getBoundingClientRect(), st = $('#stage').getBoundingClientRect(); // a window is open: never over its name or buttons — under it if there is room, else at the very bottom
+        const pv = document.querySelector('#mydog.on #md-collar, #adopt.on #adopt-img');
+        const pr = pv?.getBoundingClientRect();
+        t.style.top = (r.bottom + 44 < st.bottom ? r.bottom - st.top + 10 : pr && pr.height ? pr.bottom - st.top - 44 : st.height - 52) + 'px';
+    } // no room below: over the bottom of the picture box, clear of the name and every button
     t.textContent = msg;
     t.classList.add('on');
     clearTimeout(t._h);
     t._h = setTimeout(() => t.classList.remove('on'), 2600);
 }
+function hideToast() { $('#toast').classList.remove('on'); }
 function floatAt(text, X, Y) { const f = el(`<div class="float">${text}</div>`); f.style.left = X + 'px'; f.style.top = (Y - 30) + 'px'; $('#stage').appendChild(f); setTimeout(() => f.remove(), 1200); }
 const THUMB = {};
 function thumb(key, pose = 'stand') {

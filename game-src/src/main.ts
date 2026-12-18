@@ -865,7 +865,7 @@ function openAdopt(edit: boolean) {
   adoptEdit = edit; pick.k = g.my?.k ?? BREEDS[Math.floor(Math.random() * BREEDS.length)]; pick.tint = g.my?.tint ?? 0;
   ($('#adopt-name') as HTMLInputElement).value = g.my?.name ?? '';
   $('#adopt h3').textContent = edit ? '🐶 แก้ไขหมาของฉัน' : '🎉 รับเลี้ยงหมาของคุณ'; $('#adopt-go').textContent = edit ? 'บันทึก' : 'รับเลี้ยง 🐾';
-  $('#adopt .x').style.display = edit ? '' : 'none'; renderAdopt(); $('#adopt').classList.add('on');
+  $('#adopt .x').style.display = edit ? '' : 'none'; renderAdopt(); hideToast(); $('#adopt').classList.add('on');
 }
 function renderAdopt() {
   const k = pick.k as DogKey; $('#adopt-img').setAttribute('src', frameURL(k, pick.tint));
@@ -934,7 +934,7 @@ function mySheet(base: string, tint: number, col: { c: string; p: string; t: str
 }
 // the "my dog" window
 let mdTry: { c: string; p: string; t: string } | null = null;
-function openMyDog() { if (!g.my) return; mdTry = { ...myCollar() }; mdRender(); $('#mydog').classList.add('on'); }
+function openMyDog() { if (!g.my) return; hideToast(); mdTry = { ...myCollar() }; mdRender(); $('#mydog').classList.add('on'); }
 function mdRender() {
   if (!g.my || !$('#mydog').classList.contains('on') && mdTry === null) return; const t = mdTry ?? myCollar(); const k = g.my.k, m = META.chars[k]; if (!m) return;
   const sh = mySheet(k, g.my.tint, t); const cv2 = $('#md-pic') as HTMLCanvasElement; cv2.width = m.fw * 2; cv2.height = m.fh * 2; const x = cv2.getContext('2d')!; x.imageSmoothingQuality = 'high'; x.drawImage(sh, 0, 0, m.fw, m.fh, 0, 0, m.fw * 2, m.fh * 2);
@@ -1265,8 +1265,13 @@ const $ = (s: string) => document.querySelector(s) as HTMLElement;
 const fmt = (n: number) => '฿' + Math.floor(n).toLocaleString('en-US');
 const rate = (n: number) => '฿' + (Math.round(n * 10) / 10).toLocaleString('en-US');
 function el(html: string) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild as HTMLElement; }
-function toast(msg: string) { const t = $('#toast'); const cb = (document.querySelector('#hud .cap') as HTMLElement | null)?.getBoundingClientRect(); if (cb && cb.height) t.style.top = (cb.bottom + 8) + 'px'; const mod = document.querySelector('#mydog.on .card, #adopt.on .card') as HTMLElement | null; if (mod) t.style.top = (mod.getBoundingClientRect().bottom + 10) + 'px';   // a window is open: show the message under it, not over its top   // always just under the top card, which grows with the helper and newbie rows
+function toast(msg: string) { const t = $('#toast'); const cb = (document.querySelector('#hud .cap') as HTMLElement | null)?.getBoundingClientRect(); if (cb && cb.height) t.style.top = (cb.bottom + 8) + 'px';   // always just under the top card, which grows with the helper and newbie rows
+  const mod = document.querySelector('#mydog.on .card, #adopt.on .card') as HTMLElement | null;
+  if (mod) { const r = mod.getBoundingClientRect(), st = $('#stage').getBoundingClientRect();   // a window is open: never over its name or buttons — under it if there is room, else at the very bottom
+    const pv = document.querySelector('#mydog.on #md-collar, #adopt.on #adopt-img') as HTMLElement | null; const pr = pv?.getBoundingClientRect();
+    t.style.top = (r.bottom + 44 < st.bottom ? r.bottom - st.top + 10 : pr && pr.height ? pr.bottom - st.top - 44 : st.height - 52) + 'px'; }   // no room below: over the bottom of the picture box, clear of the name and every button
   t.textContent = msg; t.classList.add('on'); clearTimeout((t as any)._h); (t as any)._h = setTimeout(() => t.classList.remove('on'), 2600); }
+function hideToast() { $('#toast').classList.remove('on'); }
 function floatAt(text: string, X: number, Y: number) { const f = el(`<div class="float">${text}</div>`); f.style.left = X + 'px'; f.style.top = (Y - 30) + 'px'; $('#stage').appendChild(f); setTimeout(() => f.remove(), 1200); }
 const THUMB: Record<string, string> = {};
 function thumb(key: string, pose = 'stand') {
