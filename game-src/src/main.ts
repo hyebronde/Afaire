@@ -37,7 +37,7 @@ async function loadAll() {
 
 // ---------- state
 const now = () => Date.now();
-let g: S.Game = S.deserialize(localStorage.getItem(SAVE_KEY)) ?? S.newGame(now());
+let g: S.Game = S.deserialize(readLocal(SAVE_KEY)) ?? S.newGame(now());
 if (!g.nb && g.park === 1 && !g.cafe) g.nb = { done: [], helps: 0, lost: 0, bonus: false };   // players still at the very start get the newbie list too
 S.refreshDaily(g, now());
 if (!g.apMig) {                                        // areas a save had already opened keep their main piece
@@ -46,7 +46,13 @@ if (!g.apMig) {                                        // areas a save had alrea
   g.apMig = true;
 }
 const awayAdded = S.accrue(g, now());
-function save() { try { localStorage.setItem(SAVE_KEY, S.serialize(g)); } catch { /* storage blocked */ } }
+// storage can be full or blocked (private mode): say so once instead of silently losing progress
+function readLocal(k: string) { try { return localStorage.getItem(k); } catch { return null; } }
+function writeLocal(k: string, v: string) { try { localStorage.setItem(k, v); } catch {
+  if (k === SAVE_KEY && !document.getElementById('storage-warning')) { const el = document.createElement('div'); el.id = 'storage-warning'; el.setAttribute('role', 'alert'); el.textContent = 'บันทึกเกมไม่ได้ กรุณาตรวจพื้นที่ว่างและสิทธิ์จัดเก็บข้อมูล';
+    el.style.cssText = 'position:fixed;top:13%;left:10%;width:80%;background:#763623;color:white;z-index:100;text-align:center;border-radius:12px;padding:6px;pointer-events:none'; document.body.append(el); } } }
+window.addEventListener('pagehide', () => save());
+function save() { writeLocal(SAVE_KEY, S.serialize(g)); }
 let zoneSel: ZoneKey = 'park';
 
 // ---------- world ↔ base image ↔ screen
@@ -1540,7 +1546,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then
 
 // ---------- sound: only a soft coin, nature ambience, and an occasional quiet bark (all from files)
 const SOUND_KEY = 'pawparku.sound';
-let soundOn = localStorage.getItem(SOUND_KEY) !== 'off';
+let soundOn = readLocal(SOUND_KEY) !== 'off';
 let actx: AudioContext | null = null, master: GainNode | null = null;
 const bufs: Record<string, AudioBuffer> = {};
 async function loadBuf(name: string) { try { const r = await fetch(`audio/${name}.mp3`); if (!r.ok) return; bufs[name] = await actx!.decodeAudioData(await r.arrayBuffer()); } catch { /* file not there yet */ } }
@@ -1555,7 +1561,7 @@ function playBuf(name: string, vol: number, rate = 1) { if (!actx || !master || 
 function sfxCoin() { playBuf('coin', .3, .95 + Math.random() * .1); }
 function sfxUpgrade() { sfxCoin(); }
 function scheduleBark() { setTimeout(() => { if (dogs.size && !document.hidden) playBuf('bark', .12, .9 + Math.random() * .35); scheduleBark(); }, 35000 + Math.random() * 55000); }
-function setSound(on: boolean) { soundOn = on; localStorage.setItem(SOUND_KEY, on ? 'on' : 'off'); if (master && actx) master.gain.setTargetAtTime(on ? 1 : 0, actx.currentTime, .1); if (on) startAudio(); $('#b-sound').textContent = on ? '🔊' : '🔇'; }
+function setSound(on: boolean) { soundOn = on; writeLocal(SOUND_KEY, on ? 'on' : 'off'); if (master && actx) master.gain.setTargetAtTime(on ? 1 : 0, actx.currentTime, .1); if (on) startAudio(); $('#b-sound').textContent = on ? '🔊' : '🔇'; }
 window.addEventListener('pointerdown', () => { if (soundOn) startAudio(); }, { capture: true });
 document.addEventListener('visibilitychange', () => { if (!actx) return; if (document.hidden) actx.suspend(); else if (soundOn) actx.resume(); });
 $('#b-sound').onclick = () => setSound(!soundOn);
