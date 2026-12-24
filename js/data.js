@@ -3,7 +3,7 @@ export const SAVE_KEY = 'pawparku.save';
 export const SAVE_VERSION = 4; // 4: everyone restarts (Dec 2026 price cut)
 export const START_MONEY = 1500;
 export const OFFLINE_CAP_MIN = 8 * 60; // coins pile up for at most 8 hours
-export const PRICE = .8; // every price is 20% below the original table
+export const PRICE = .72; // every price is 28% below the original table (20% cut, then 10% more in v32)
 export const CAFE_BUILD = Math.round(700 * PRICE / 10) * 10;
 export const BASE_SAT = 45;
 // ---- park levels: each level opens one more slice of the outer lawn

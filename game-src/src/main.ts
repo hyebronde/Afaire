@@ -1028,9 +1028,9 @@ function bindAdopt() {
   });
 }
 // ---------- collar for my dog: colour, pattern and a charm, bought with coins, painted onto the sprite along the modelled collar
-const COLLAR_COL: Record<string, [string, string, number]> = { red: ['แดง', '#D9443A', 0], pink: ['ชมพู', '#EF7FA6', 200], sky: ['ฟ้า', '#4FB3EE', 200], navy: ['น้ำเงิน', '#2F4FA8', 200], green: ['เขียว', '#3FA45A', 200], yellow: ['เหลือง', '#F2C230', 200], purple: ['ม่วง', '#8A62D6', 200], black: ['ดำ', '#2B2626', 200] };
-const COLLAR_PAT: Record<string, [string, number]> = { plain: ['เรียบ', 0], stripe: ['ลายทาง', 600], dots: ['ลายจุด', 600], duo: ['สองสี', 900] };
-const COLLAR_TAG: Record<string, [string, number, string]> = { none: ['ไม่มีจี้', 0, ''], gold: ['จี้กลมทอง', 1000, '#F2C230'], bone: ['จี้กระดูก', 1500, '#DDE2EA'], heart: ['จี้หัวใจ', 1500, '#F06292'], star: ['จี้ดาว', 2000, '#FFD54A'] };
+const COLLAR_COL: Record<string, [string, string, number]> = { red: ['แดง', '#D9443A', 0], pink: ['ชมพู', '#EF7FA6', 180], sky: ['ฟ้า', '#4FB3EE', 180], navy: ['น้ำเงิน', '#2F4FA8', 180], green: ['เขียว', '#3FA45A', 180], yellow: ['เหลือง', '#F2C230', 180], purple: ['ม่วง', '#8A62D6', 180], black: ['ดำ', '#2B2626', 180] };
+const COLLAR_PAT: Record<string, [string, number]> = { plain: ['เรียบ', 0], stripe: ['ลายทาง', 540], dots: ['ลายจุด', 540], duo: ['สองสี', 810] };
+const COLLAR_TAG: Record<string, [string, number, string]> = { none: ['ไม่มีจี้', 0, ''], gold: ['จี้กลมทอง', 900, '#F2C230'], bone: ['จี้กระดูก', 1350, '#DDE2EA'], heart: ['จี้หัวใจ', 1350, '#F06292'], star: ['จี้ดาว', 1800, '#FFD54A'] };
 const myCollar = () => g.my?.collar ?? { c: 'red', p: 'plain', t: 'none' };
 const owns = (id: string) => !!g.my && (id.endsWith(':red') || id.endsWith(':plain') || id.endsWith(':none') || (g.my.own ?? []).includes(id));
 const hexRGB = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
