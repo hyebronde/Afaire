@@ -52,8 +52,19 @@ async function loadAll() {
             const f = artFile(a.key);
             return Promise.all([load('AG_' + a.key, `${f}_g.webp`), load('AO_' + a.key, `${f}_occ.webp`), ...Object.keys(j.pieces).map(pc => load(`AP_${a.key}_${pc}`, `${f}_${pc}.webp`))]).then(() => { });
         }).catch(() => { }));
+    jobs.push(fetch('g3/decor.json').then(r => r.ok ? r.json() : null).then((j) => {
+        if (!j)
+            return;
+        DECOR = j;
+        return Promise.all(Object.entries(j.groups).flatMap(([k, gp]) => [...(gp.item ? [load('DP_' + k, `g3/D_${k}.webp`)] : []), ...(gp.occ.length ? [load('DO_' + k, `g3/D_${k}_occ.webp`)] : [])])).then(() => { });
+    }).catch(() => { }));
     await Promise.all(jobs);
 }
+let DECOR = null;
+const lampOpen = (i) => { const L = DECOR?.lights.filter(l => l.k === 'lamp')[i]; return !!L && sectorOpen(L.x, L.y); };
+const sectorOpen = (x, y) => Math.hypot(x - PARK_CENTER.x, y - PARK_CENTER.y) < INNER_R || sectorAt(x, y).lv <= g.park;
+// the ground decor (flowers, lamp posts, hedges) is baked into base.webp (base_plain.webp is the park without it)
+const decorOn = (gp) => !gp.item || (g.lv[gp.item] ?? 0) > 0;
 // ---------- state
 const now = () => Date.now();
 let g = S.deserialize(readLocal(SAVE_KEY)) ?? S.newGame(now());
@@ -193,6 +204,9 @@ function buildNav() {
             for (const f of AART[a.key]?.foot ?? [])
                 if (own(a.key, f[5]))
                     feet.push(['area_' + a.key, f]);
+    for (const d of DECOR?.foot ?? [])
+        if (d.item ? (g.lv[d.item] ?? 0) > 0 : d.lamp !== undefined ? lampOpen(d.lamp) : sectorOpen(d.f[0], d.f[1]))
+            feet.push(['decor_' + d.g, d.f]);
     if (seaOpen() && AART.water)
         feet.push(['sea', [SEA.x, SEA.y, SEA.rx + .3, SEA.ry + .3, 0]]);
     if (pitOpen())
@@ -211,6 +225,24 @@ function buildNav() {
                 if (Math.abs(lx) <= hx + PAD && Math.abs(ly) <= hy + PAD && navCell[c] === 0)
                     navCell[c] = id;
             }
+    }
+    // something new was built where someone stands (a table, a hedge): step them out to the nearest open spot
+    for (const m of [...dogs.values(), ...owners.values(), ...(myDog ? [myDog] : [])]) {
+        const a2 = m;
+        if (a2.hidden || a2.mode === 'sit' || a2.act || a2.race || a2.ev !== undefined)
+            continue;
+        const c = cellOf(m.x, m.y);
+        if (c < 0 || navCell[c] <= 0 || navLayers[navCell[c]] === m.pass)
+            continue;
+        const o = nearestOpen(c, m.pass);
+        if (o < 0)
+            continue;
+        const [x, y] = cellXY(o);
+        m.x = x;
+        m.y = y;
+        m.wp = [];
+        m.tx = x;
+        m.ty = y;
     }
 }
 // a cell can be entered when it is open, or blocked only by the thing this walker is allowed into (pool, mud, its bench)
@@ -3277,6 +3309,88 @@ function pieceOrder(k) {
 // where a piece stands (for dust and the camera)
 function pieceAt(k, pc) { const f = AART[k]?.foot.find(q => q[5] === pc); if (f)
     return [f[0], f[1]]; const o = AART[k]?.occ.find(q => q.piece === pc); const a = AREAS.find(q => q.key === k); return o ? [a.c[0], o.wy] : [a.c[0], a.c[1]]; }
+function S2Wfoot(o) { const m = /hedge(\d+)/.exec(o.k); if (m) {
+    const i = +m[1];
+    return [(i % 2 ? 1 : -1) * 1.26, -9.6 - Math.floor(i / 2) * .81];
+} return [0, o.wy]; }
+const TOD_KEY = 'pawparku.tod';
+let tod = (() => { try {
+    const v = localStorage.getItem(TOD_KEY);
+    return v === 'morning' || v === 'night' ? v : 'golden';
+}
+catch {
+    return 'golden';
+} })();
+let glowSpr = null;
+function glowSprite() {
+    if (glowSpr)
+        return glowSpr;
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const x = c.getContext('2d');
+    const gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gr.addColorStop(0, 'rgba(255,214,140,.95)');
+    gr.addColorStop(.18, 'rgba(255,190,110,.55)');
+    gr.addColorStop(.5, 'rgba(255,160,80,.18)');
+    gr.addColorStop(1, 'rgba(255,150,70,0)');
+    x.fillStyle = gr;
+    x.fillRect(0, 0, 128, 128);
+    return (glowSpr = c);
+}
+let noDecor = false, noGrade = false, gradeGold = null;
+function gradeWorld(t) {
+    if (noGrade)
+        return;
+    ctx.save();
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    if (tod === 'golden') { // one warm multiply, stronger towards the low sun (top left) and a touch of lilac in the far corner
+        if (!gradeGold || gradeGold[1] !== VW || gradeGold[2] !== VH) {
+            const gr = ctx.createLinearGradient(0, 0, VW, VH);
+            gr.addColorStop(0, 'rgb(255,214,168)');
+            gr.addColorStop(.55, 'rgb(255,230,196)');
+            gr.addColorStop(1, 'rgb(236,214,226)');
+            gradeGold = [gr, VW, VH];
+        }
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.fillStyle = gradeGold[0];
+        ctx.fillRect(0, 0, VW, VH);
+    }
+    else if (tod === 'morning') {
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.fillStyle = 'rgb(246,252,255)';
+        ctx.fillRect(0, 0, VW, VH);
+    }
+    else {
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.fillStyle = 'rgb(98,112,172)';
+        ctx.fillRect(0, 0, VW, VH);
+        if (DECOR) {
+            const sp = glowSprite();
+            ctx.globalCompositeOperation = 'lighter';
+            const fl = 1 + .04 * Math.sin(t / 420);
+            DECOR.lights.forEach((L, i) => {
+                if (L.item ? !((g.lv[L.item] ?? 0) > 0) : !lampOpen(i))
+                    return;
+                const [X, Y] = W2S(L.x, L.y, L.z);
+                const r = L.r * 72 * cam.s * fl;
+                if (X + r < 0 || X - r > VW || Y + r < 0 || Y - r > VH)
+                    return;
+                ctx.globalAlpha = .9;
+                ctx.drawImage(sp, X - r, Y - r, r * 2, r * 2);
+                const [GX, GY] = W2S(L.x, L.y, GROUND);
+                ctx.globalAlpha = .45;
+                ctx.drawImage(sp, GX - r * 1.2, GY - r * .55, r * 2.4, r * 1.1);
+            }); // the pool of light on the lawn
+            ctx.globalAlpha = 1;
+        }
+    }
+    ctx.restore();
+}
+function setTod(v) { tod = v; try {
+    localStorage.setItem(TOD_KEY, v);
+}
+catch { /* storage blocked */ } for (const b of document.querySelectorAll('#tod [data-tod]'))
+    b.setAttribute('aria-pressed', String(b.dataset.tod === v)); }
 function drawAreas() {
     for (const a of AREAS) {
         const locked = g.park < a.lv;
@@ -3552,6 +3666,24 @@ function draw(t) {
             if (own(a.key, o.piece))
                 items.push({ y: o.wy, f: () => { const [X, Y] = SC(KOFF[0] + o.x * KSC, KOFF[1] + o.y * KSC); ctx.drawImage(im, o.sx, 0, o.w, o.h, X, Y, o.w * KSC * cam.s, o.h * KSC * cam.s); } });
     }
+    if (DECOR && !noDecor)
+        for (const [k, gp] of Object.entries(DECOR.groups)) {
+            if (!decorOn(gp))
+                continue;
+            const oi = IMG['DO_' + k];
+            if (gp.item && gp.pwy !== null) {
+                const im = IMG['DP_' + k];
+                if (im?.width)
+                    items.push({ y: gp.pwy, f: () => { const [X, Y] = SC(gp.patch[0], gp.patch[1]); ctx.drawImage(im, X, Y, gp.patch[2] * cam.s, gp.patch[3] * cam.s); } });
+            } // planters over their building
+            if (oi?.width)
+                for (const o of gp.occ) {
+                    if (o.lamp !== undefined ? !lampOpen(o.lamp) : !gp.item && !sectorOpen(...S2Wfoot(o)))
+                        continue;
+                    items.push({ y: o.wy, f: () => { const [X, Y] = SC(o.x, o.y); ctx.drawImage(oi, o.sx, 0, o.w, o.h, X, Y, o.w * cam.s, o.h * cam.s); } });
+                }
+        }
+    items.push({ y: -1e8, f: () => gradeWorld(t) }); // time of day: the world only, before signs and labels
     if (pitOpen())
         for (const b of balls)
             items.push({ y: b.y, f: () => drawBall(b) });
@@ -4325,8 +4457,8 @@ let rsTimer = 0, wasLand = null, UIL = 84, UIR = 9999, UIT = 120, UIB = 9999;
 // free horizontal band for canvas labels, between the left buttons (sound, or the rail in landscape) and the right column
 function measureUI() {
     const r = (q) => document.querySelector(q).getBoundingClientRect();
-    const bar = r('#bar'), snd = r('#b-sound'), side = r('.side');
-    UIL = Math.max(snd.right, bar.height > bar.width ? bar.right : 0);
+    const bar = r('#bar'), snd = r('#b-sound'), side = r('.side'), td = r('#tod');
+    UIL = Math.max(snd.right, td.right, bar.height > bar.width ? bar.right : 0);
     UIR = side.width ? side.left : VW;
     UIT = r('#hud .cap').bottom;
     UIB = Math.min(r('#zbar').top, bar.height > bar.width ? VH : bar.top);
@@ -4477,7 +4609,8 @@ function simCheck(sec) {
     }
     return { lockedSamples: locked, maxInObjectSec: +(maxIn / 1000).toFixed(1), whereIn, maxStuckSec: +(maxStill / 1000).toFixed(1), worst, agents: dogs.size + owners.size };
 }
-window.__game = { startComp, get trial() { return trial; }, set mdTab(v) { mdTab = v; }, mdRender, focus: focusWorld, openSheet, refreshCourse, get COURSE() { return COURSE; }, frameURL, hitsNow: () => hits, w2s: (x, y) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v) { nextEv = v; }, dragTest: (k, x, y) => { const ev = evs.find(e => e.a === k); if (!ev)
+window.__game = { set noGrade(v) { noGrade = v; }, get noGrade() { return noGrade; }, set noDecor(v) { noDecor = v; }, get noDecor() { return noDecor; }, prof: (n) => { const t0 = performance.now(); for (let i = 0; i < n; i++)
+        draw(performance.now()); return (performance.now() - t0) / n; }, startComp, get trial() { return trial; }, set mdTab(v) { mdTab = v; }, mdRender, focus: focusWorld, openSheet, refreshCourse, get COURSE() { return COURSE; }, frameURL, hitsNow: () => hits, w2s: (x, y) => W2S(x, y), evTick, evs, get myDog() { return myDog; }, evTap, set nextEv(v) { nextEv = v; }, dragTest: (k, x, y) => { const ev = evs.find(e => e.a === k); if (!ev)
         return; dragEv = ev.id; const d = dogs.get(ev.a); d.x = x; d.y = y; dragEnd(); }, raceTick, SEATS, get race() { return race; }, set nextRace(v) { nextRace = v; }, walkable, simCheck, manageVisitors, moveAll, arrive, findPath, buildNav, cellOf, get navCell() { return navCell; }, get g() { return g; }, S, act, collectCoin, get dogs() { return dogs; }, get owners() { return owners; }, get cam() { return cam; }, get LBL() { return LBL; }, beach: (n) => { let i = 0; for (const d of dogs.values()) {
         if (i >= n || d.ev)
             continue;
@@ -4587,4 +4720,15 @@ document.addEventListener('visibilitychange', () => { if (!actx)
 else if (soundOn)
     actx.resume(); });
 $('#b-sound').onclick = () => setSound(!soundOn);
+$('#tod').addEventListener('click', e => {
+    let b = e.target.closest('[data-tod]');
+    const all = [...document.querySelectorAll('#tod [data-tod]')];
+    if (b && all.some(q => getComputedStyle(q).display === 'none'))
+        b = all[(all.indexOf(b) + 1) % all.length]; // compact (short landscape): one button that cycles
+    if (b) {
+        setTod(b.dataset.tod);
+        toast(b.getAttribute('aria-label') === 'เช้า' ? '🌤️ แสงยามเช้า' : b.getAttribute('aria-label') === 'เย็น' ? '🌇 แสงยามเย็น' : '🌙 กลางคืน โคมไฟเปิดแล้ว');
+    }
+});
+setTod(tod);
 $('#b-sound').textContent = soundOn ? '🔊' : '🔇';

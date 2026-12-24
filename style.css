@@ -171,3 +171,19 @@ body.fx-strong{--dof:6px;--haze:.45;--sun:.7;--vig:.32;--warm:.24;--sep:.24;--hu
 #raceres .card{width:100%;max-width:340px;background:#FFFDF9;border-radius:22px;padding:14px;text-align:center;box-shadow:0 14px 34px rgba(0,0,0,.3);color:#5A5870}
 #raceres .md{font-size:38px}#raceres b{font-size:17px}#raceres .sub{font-size:12.5px;margin:4px 0 10px;color:#8F8CA3}
 #raceres .pr{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;font-size:13px;font-weight:700;margin-bottom:12px}#raceres .pr span{background:#F6F1E7;border-radius:10px;padding:6px 10px}#raceres .pr .m{background:#FFF3D6}#raceres .pr .x{background:#EEF0FF}
+
+/* pastel clay buttons (Meadow art direction): each button its own soft colour, raised with a cream rim */
+#bar button,.side button,#b-sound,#b-home,#tod button{--c:#ffffff;--d:#c9ad94;background:linear-gradient(#ffffff70,#ffffff00 60%),var(--c);border:2px solid #fff8ec;box-shadow:0 4px var(--d),inset 0 3px #ffffff66,0 8px 14px rgba(80,50,30,.18);color:#513829;font-weight:700;transition:transform .1s,box-shadow .1s}
+#bar button:active,.side button:active,#b-sound:active,#b-home:active,#tod button:active{transform:translateY(3px);box-shadow:0 1px var(--d),inset 0 3px #ffffff66,0 3px 8px rgba(80,50,30,.18)}
+#bar #b-zone{--c:#ffba86;--d:#cf8a5c}#bar #b-dogs{--c:#ffc2cf;--d:#d48d9c}#bar #b-todo{--c:#c9baff;--d:#9686cf}#bar #b-deco{--c:#abe1c4;--d:#77ae92}
+#bar button{color:#513829}
+.side button{--c:#fff3dc;--d:#d6b894}#b-sound{--c:#fff3dc;--d:#d6b894}#b-home{--c:#c9baff;--d:#9686cf}
+#tod{position:absolute;left:12px;top:calc(var(--st) + 160px);display:flex;flex-direction:column;gap:8px;z-index:3;margin-left:var(--sl)}
+#tod button{width:42px;height:42px;border-radius:50%;font-size:19px;padding:0;display:flex;align-items:center;justify-content:center}
+#tod [data-tod=morning]{--c:#abe1c4;--d:#77ae92}#tod [data-tod=golden]{--c:#ffba86;--d:#cf8a5c}#tod [data-tod=night]{--c:#c9baff;--d:#9686cf}
+#tod button[aria-pressed=true]{outline:3px solid #715040;outline-offset:1px}
+#tod button[aria-pressed=false]{opacity:.8}
+@media (orientation:landscape) and (min-width:560px){#tod{top:auto;bottom:calc(var(--sb) + 14px);left:14px;flex-direction:row;gap:4px}#tod button{width:32px;height:32px;font-size:15px}}
+@media (max-height:700px) and (orientation:portrait){#tod{top:calc(var(--st) + 150px)}#tod button{width:36px;height:36px;font-size:16px}}
+@media (prefers-reduced-motion:reduce){#bar button,.side button,#b-sound,#b-home,#tod button{transition:none}}
+@media (orientation:landscape) and (min-width:560px) and (max-height:340px){#tod{left:auto;right:calc(var(--sr) + 66px)}#tod button[aria-pressed=false]{display:none}}
