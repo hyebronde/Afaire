@@ -15,3 +15,6 @@ node tests/sim.test.mjs   # ทดสอบระบบเกม 12 ข้อ
 python3 tests/ui.py       # ทดสอบหน้าจอมือถือและจอกว้าง (Playwright, ต้องเปิด server ที่ public/ พอร์ต 8790)
 ```
 ยังไม่ได้ตั้ง Vite ในเครื่องนี้ ไฟล์ใน root ของ repo ใช้ได้ทันทีบน GitHub Pages
+
+## MEITI
+เกมแยกอีกเกมใน repo นี้: ตัวเล่นอยู่ที่ `meiti/` ซอร์ส Godot อยู่ที่ `meiti-src/` ไม่เกี่ยวกับ Paw Parku

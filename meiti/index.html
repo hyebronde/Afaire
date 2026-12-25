@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MEITI: Letters From Outside</title>
+<meta name="description" content="ทุกเช้ามีจดหมายมาถึง ทุกคืนโลกลืมทุกอย่าง เกมเล่นฟรีบนคอมพิวเตอร์">
+<style>
+@font-face{font-family:Mali;src:url(Mali-Medium.ttf)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#3f4838;color:#f7f2e3;font-family:Mali,"Noto Sans Thai",sans-serif}
+#canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;background:#0d0d12}
+#stage{position:absolute;inset:0;overflow:hidden}
+.cloth{position:absolute;top:0;bottom:0;width:50%;transition:transform 1.8s cubic-bezier(.6,0,.2,1);
+ background-color:#e6dec5;
+ background-image:radial-gradient(circle,#b7382b 0 15px,transparent 16px),radial-gradient(circle,#b7382b 0 15px,transparent 16px),repeating-linear-gradient(90deg,#0000 0 26px,#5b46251f 40px,#0000 54px);
+ background-size:150px 150px,150px 150px,auto;background-position:0 0,75px 75px,0 0}
+#l{left:0;background-position:right 0 top 0,right -75px top 75px,right 0 top 0}#r{right:0;background-position:left 0 top 0,left -75px top 75px,0 0}
+.open #l{transform:translateX(-100%)}.open #r{transform:translateX(100%)}
+#card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,calc(100% - 32px));padding:36px 40px;background:#f9f4e6;color:#33303d;box-shadow:0 18px 50px #2a1f1266;text-align:center;transition:opacity .5s}
+.open #card{opacity:0;pointer-events:none}
+h1{margin:0;font-size:38px;letter-spacing:.16em;font-weight:500}
+p{margin:12px 0;font-size:17px;line-height:1.75}
+.keys{font-size:15px;color:#6a6474}
+a{color:inherit}
+button{margin-top:14px;min-width:210px;padding:13px 28px;border:0;background:#b7382b;color:#fff;font:inherit;font-size:19px;cursor:pointer}
+button:disabled{background:#8d8577;cursor:default}
+button:focus-visible{outline:3px solid #33303d;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){.cloth,#card{transition:none}}
+</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23e6dec5'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%23b7382b'/%3E%3C/svg%3E">
+
+</head>
+<body>
+<canvas id="canvas">เบราว์เซอร์นี้เปิดเกมไม่ได้</canvas>
+<div id="stage">
+ <div class="cloth" id="l"></div><div class="cloth" id="r"></div>
+ <main id="card">
+  <h1>MEITI</h1>
+  <p id="msg">ทุกเช้ามีจดหมายมาถึง<br>ทุกคืนโลกลืมทุกอย่าง</p>
+  <p class="keys" id="keys">WASD เดิน · E ทำ · ใช้คีย์บอร์ดกับเมาส์</p>
+  <button id="go">เริ่มเล่น</button>
+  <p class="keys"><a href="LICENSES.txt">เครดิตและสัญญาอนุญาต</a></p>
+ </main>
+</div>
+<script src="index.js"></script>
+<script>
+const CONFIG={"args":[],"canvasResizePolicy":2,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":155328,"index.wasm":35472186},"focusCanvas":true,"gdextensionLibs":[]},THREADS=false;
+const $=id=>document.getElementById(id),go=$('go'),stage=$('stage');
+const phone=matchMedia('(pointer:coarse)').matches&&!matchMedia('(any-pointer:fine)').matches;
+function stop(t){$('msg').textContent=t;$('keys').hidden=true;go.hidden=true}
+const missing=Engine.getMissingFeatures({threads:THREADS});
+if(phone)stop('เกมนี้ต้องใช้คีย์บอร์ดกับเมาส์ เปิดลิงก์นี้บนคอมพิวเตอร์แล้วเล่นได้เลย');
+else if(missing.length)stop('เบราว์เซอร์นี้เปิดเกมไม่ได้ ลอง Chrome, Edge หรือ Firefox รุ่นล่าสุด');
+go.onclick=()=>{
+ go.disabled=true;go.textContent='กำลังโหลด';
+ new Engine(CONFIG).startGame({onProgress:(c,t)=>{if(t>0)go.textContent='กำลังโหลด '+Math.min(100,Math.floor(c/t*100))+'%'}})
+ .then(()=>{stage.classList.add('open');$('canvas').focus();setTimeout(()=>stage.remove(),2000)},
+ e=>{console.error(e);$('msg').textContent='โหลดเกมไม่สำเร็จ ลองรีเฟรชหน้านี้อีกครั้ง';go.hidden=true});
+};
+</script>
+</body>
+</html>
+
