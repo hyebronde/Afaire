@@ -28,7 +28,7 @@ const HEDGE_K := 0.6                   ## กดพุ่มไม้ให้�
 
 ## at = จุดยืน, focus = ตำแหน่งวัตถุ, sit = ตำแหน่งนั่ง
 var spots := {
-	"bed": {"at": Vector3(-20.5, UP, -0.9), "focus": Vector3(-22.4, UP + 1.1, -1.6)},
+	"bed": {"at": Vector3(-20.5, UP, -0.9), "focus": Vector3(-22.4, UP + 1.1, -1.6), "rect": Rect2(-24.2, -3.8, 3.0, 3.6)},
 	"curtain": {"at": Vector3(0, 0, -2.6), "focus": Vector3(0, 1.9, -3.6)},
 	"letter": {"at": Vector3(2.3, 0, -2.2), "focus": Vector3(2.7, 0.1, -2.8)},
 	"chair1": {"at": Vector3(12.8, 0, 0.6), "focus": Vector3(13.4, 1.2, -0.7), "sit": Vector3(12.9, 0.187, -0.7), "dir": Vector2(-1, 0), "rect": Rect2(12.7, -1.4, 1.5, 1.3)},
@@ -43,6 +43,8 @@ var spots := {
 	"green": {"at": Vector3(28.6, 0, -27.4), "focus": Vector3(28.6, 1.0, -28.8), "sit": Vector3(28.6, 0, -28.5), "dir": Vector2(0, 1)},
 	"far": {"at": Vector3(0, 0, -41), "focus": Vector3(0, 1.6, -43)},
 }
+
+var extra_spots := {}                 ## จุดของเหตุการณ์ประจำวัน main.gd ใส่ให้ก่อนสร้างโลก
 
 const ZONE_NAMES := {"bedroom": "ห้องนอน", "hall": "โถงม่าน", "stairs": "บันไดวน", "empty": "ห้องเปล่า", "tea": "มุมจิบชา",
 	"annex": "ห้องปลาแก้ว", "lawn": "สนามหญ้า", "pond": "บ่อดอกบัว", "maze": "เขาวงกต", "green": "เรือนกระจก", "far": "บ้านอีกหลัง"}
@@ -107,6 +109,21 @@ var dusk := false                     ## มีชุดฉากพลบค่
 var _fish: Array = []
 var _glows: Array = []                ## [วัสดุ, ความแรงเดิม, ตัวคูณตอนกลางคืน]
 var _lantern: OmniLight3D
+var lamps: Array = []                 ## โคมแต่ละใบ: [ชิ้น, วัสดุกระดาษ, ความเรือง, สี]
+var now_t := 0.0
+var green_node: Node3D
+var green_back: Array = []
+var green_light: Array = []
+var MAZE_C3 := Vector3(43.5, 0, -14.8)
+var crows_stare := false
+var crows_gone := false
+var crows_up := 0.0
+var _twin: Node3D
+var _toy_glow: Array = []             ## [วัสดุ, ความเรือง]
+var _toy_inside: MeshInstance3D
+var no_chair := false
+var quiet := false                    ## วันที่ 7: ต้นคริสต์มาสกับตะเกียงไม่ติด
+var annex_light: OmniLight3D
 var _ring: MeshInstance3D
 var _t := 0.0
 
@@ -126,6 +143,7 @@ const GLOW := Color(1.0, 0.86, 0.52)
 
 func _ready() -> void:
 	dusk = ResourceLoader.exists("res://models/set/dusk_garden.glb")
+	spots.merge(extra_spots)
 	_maze_real = ResourceLoader.exists("res://models/set/maze.glb")
 	_fit_stairs()
 	_fit_tea()
@@ -276,7 +294,7 @@ func _ok(p: Vector2, upstairs: bool) -> bool:
 				return false
 		return true
 	for b in _blocks:
-		if b.has_point(p):
+		if b.has_point(p) and not (no_chair and is_equal_approx(b.position.x, 9.05)):
 			return false
 	# ในบ่อเดินได้เฉพาะสะพานไม้
 	if dusk:
@@ -379,7 +397,7 @@ func climb(dist: float) -> Vector3:
 ## ระยะถึงจุดที่กดใช้ ของที่มี rect เข้าจากด้านไหนก็ได้
 func reach(id: String, p: Vector3) -> float:
 	var d := p.distance_to(spots[id].at)
-	if spots[id].has("rect") and p.y < 1.0:
+	if spots[id].has("rect") and absf(p.y - spots[id].at.y) < 1.0:
 		var q: Rect2 = spots[id].rect
 		var c := Vector2(clampf(p.x, q.position.x, q.end.x), clampf(p.z, q.position.y, q.end.y))
 		d = minf(d, c.distance_to(Vector2(p.x, p.z)) + 0.35)
@@ -715,6 +733,7 @@ func _omni(p: Vector3, r: float, c: Color) -> OmniLight3D:
 	return l
 
 func set_time(t: float) -> void:
+	now_t = t
 	var eve := smoothstep(0.45, 0.82, t)
 	var night := smoothstep(0.82, 0.97, t)
 	var sky := Color(0.84, 0.87, 0.84).lerp(Color(0.95, 0.70, 0.52), eve).lerp(Color(0.16, 0.12, 0.26), night)
@@ -736,8 +755,6 @@ func set_time(t: float) -> void:
 		sun.light_energy = lerpf(0.42, 0.2, night)
 		for g: Array in _glows:
 			(g[0] as StandardMaterial3D).emission_energy_multiplier = g[1] * lerpf(1.0, g[2], night)
-		if _lantern:
-			_lantern.light_energy = lerpf(0.7, 1.6, night)
 	lamp.light_energy = lerpf(0.5, 2.0, night)
 	if _lamp_mat:
 		_lamp_mat.emission_energy_multiplier = lerpf(0.25, 1.1, night)
@@ -750,7 +767,11 @@ func set_time(t: float) -> void:
 	for m in _cloth:
 		m.emission_energy_multiplier = lerpf(0.26, 0.02, night)
 	(shaft.material_override as StandardMaterial3D).albedo_color.a = lerpf(0.10, 0.0, night)
-	_xmas.visible = night > 0.05 and upstairs
+	_xmas.visible = night > 0.05 and upstairs and not quiet
+	if quiet:
+		lamp.light_energy = 0.0
+		if _lamp_mat:
+			_lamp_mat.emission_energy_multiplier = 0.0
 	for am in _amber:                  # หน้าต่างบ้านอีกหลังสว่างขึ้นตอนกลางคืน
 		am.emission_energy_multiplier = lerpf(1.5, 2.3, night) if dusk else lerpf(0.35, 0.9, night)
 	for k in _sakura.size():           # กลางวันเห็นต้นแห้ง กลางคืนดอกบานเต็มต้น
@@ -778,7 +799,30 @@ func set_day(d: int) -> void:
 		_lotus[1].albedo_color = pick[1]
 	for c in _peek.get_children():
 		if c.has_meta("day"):
-			c.visible = c.get_meta("day") == mini(d, 3)
+			c.visible = c.get_meta("day") == d
+
+## สีบัวของแต่ละวัน: ปกติ ม่วง ขาวซีด ปกติ แดง ตาย ตาย ปกติ
+func lotus_look(d: int) -> void:
+	if not _pond_real:
+		return
+	var look: Array = [[], [Color(0.42, 0.30, 0.52), Color(0.86, 0.62, 0.92)], [Color(0.52, 0.56, 0.66), Color(0.90, 0.92, 1.0)], [], [Color(0.52, 0.18, 0.18), Color(0.96, 0.42, 0.34)],
+		[Color(0.24, 0.19, 0.17), Color(0.30, 0.21, 0.19)], [Color(0.24, 0.19, 0.17), Color(0.30, 0.21, 0.19)], [], []][clampi(d, 1, 9) - 1]
+	for i in 2:
+		_tint[i].set_shader_parameter("amount", 0.0 if look.is_empty() else 0.92)
+		if not look.is_empty():
+			_tint[i].set_shader_parameter("tint", look[i])
+
+func chair2_gone(gone: bool) -> void:
+	no_chair = gone
+	if _twin:
+		_twin.visible = not gone
+
+func toy_light(on: bool) -> void:
+	for g: Array in _toy_glow:
+		(g[0] as StandardMaterial3D).emission_energy_multiplier = g[1] if on else 0.0
+		(g[0] as StandardMaterial3D).albedo_color = Color(1.0, 0.80, 0.42) if on else Color(0.10, 0.10, 0.17)
+	if _toy_inside:
+		(_toy_inside.material_override as StandardMaterial3D).albedo_color = Color(0.98, 0.80, 0.46) if on else Color(0.06, 0.06, 0.11)
 
 # ---------- บ้าน ----------
 
@@ -1264,6 +1308,7 @@ func _tea_room() -> void:
 	if twin:
 		add_child(twin)
 		twin.position = Vector3(9.7, 0, -1.3)
+		_twin = twin
 		twin.rotation_degrees.y = 90
 		var tm: MeshInstance3D = twin.find_children("*", "MeshInstance3D", true, false)[0]
 		chair2_mat = tm.mesh.surface_get_material(0).duplicate()
@@ -1320,8 +1365,8 @@ func _empty_room() -> void:
 	_fit("toy_house", Vector3(3.1, 2.5, 1.9), Vector3(-18.6, 0, -1.6))
 	if ResourceLoader.exists("res://models/set/toy_house.glb"):
 		_glow_panes(get_child(-1), Color(1.0, 0.80, 0.42), 0.7)
-		var inside := _box(Vector3(2.8, 1.7, 0.02), Vector3(-18.6, 0.95, -1.08), Color(0.98, 0.80, 0.46))
-		(inside.material_override as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_toy_inside = _box(Vector3(2.8, 1.7, 0.02), Vector3(-18.6, 0.95, -1.08), Color(0.98, 0.80, 0.46))
+		(_toy_inside.material_override as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 ## กระจกหน้าต่างของบ้านของเล่นเรืองเหมือนมีคนอยู่
 func _glow_panes(m: Node3D, c: Color, e: float) -> void:
@@ -1335,6 +1380,8 @@ func _glow_panes(m: Node3D, c: Color, e: float) -> void:
 				g.emission = c
 				g.emission_energy_multiplier = e
 				mi.set_surface_override_material(i, g)
+				if m.position.y > -1.0 and m.get_parent() == self:
+					_toy_glow.append([g, e])
 
 # ---------- ข้างนอก ----------
 
@@ -1467,19 +1514,43 @@ func _annex() -> void:
 		add_child(m)
 		for mi: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
 			if id == "annex_fish":
-				_fish.append([mi, mi.position, mi.rotation.y])
+				# หาทิศที่หัวปลาหัน: แกนยาวของลำตัว โดยใช้ตาบอกว่าด้านไหนคือหัว
+				var face := 0.0
+				var xx := 0.0
+				var zz := 0.0
+				var xz := 0.0
+				var ey := Vector3.ZERO
+				for i in mi.mesh.get_surface_count():
+					var vs: PackedVector3Array = mi.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
+					if mi.mesh.surface_get_material(i).resource_name.contains("eye"):
+						ey = vs[0]
+						continue
+					for v in vs:
+						xx += v.x * v.x
+						zz += v.z * v.z
+						xz += v.x * v.z
+				var th := 0.5 * atan2(2.0 * xz, zz - xx)
+				if sin(th) * ey.x + cos(th) * ey.z < 0.0:
+					th += PI
+				face = th
+				_fish.append([mi, mi.position, mi.rotation.y, face])
 			for i in mi.mesh.get_surface_count():
 				var mt := mi.mesh.surface_get_material(i) as StandardMaterial3D
 				if mt.resource_name == "" or mt.resource_name.ends_with("sage plaster"):
 					_skin(mt, "plaster", 3.4, 0.6)
-				if mt.emission_enabled:
+				if id == "lanterns" and mt.emission_enabled:
+					var own := mt.duplicate() as StandardMaterial3D
+					mi.set_surface_override_material(i, own)
+					lamps.append([mi, own, own.emission_energy_multiplier, own.albedo_color])
+				elif mt.emission_enabled:
 					_glows.append([mt, mt.emission_energy_multiplier, 1.5])
-	_omni(Vector3(-29.9, 4.9, 0.9), 7.0, Color(0.55, 0.88, 1.0)).light_energy = 1.5
+	annex_light = _omni(Vector3(-29.9, 4.9, 0.9), 7.0, Color(0.55, 0.88, 1.0))
+	annex_light.light_energy = 1.5
 	_lantern = _omni(Vector3(-16.8, UP + 3.2, -1.6), 6.0, Color(1.0, 0.80, 0.62))
 
 ## เปลี่ยนสีวัสดุทั้งบ้านตามจานสีพลบค่ำ วัสดุที่เกมคุมแสงเองจะเปลี่ยนแค่สีผิว
 func _apply_palette() -> void:
-	var own: Array = [_lamp_mat, chair2_mat] + _cloth + _amber
+	var own: Array = [_lamp_mat, chair2_mat] + _cloth + _amber + _toy_glow.map(func(g: Array) -> Material: return g[0])
 	var seen := {}
 	for top in get_children():
 		if top == _peek or top == _xmas or top == marker:
@@ -1788,6 +1859,7 @@ func _fit_greenhouse_paths() -> void:
 func _greenhouse_real() -> void:
 	var m: Node3D = (load("res://models/set/greenhouse.glb") as PackedScene).instantiate()
 	add_child(m)
+	green_node = m
 	m.position = GREEN_AT
 	m.scale = Vector3.ONE * GREEN_K
 	m.rotation_degrees.y = -90.0 if dusk else 0.0
@@ -1801,10 +1873,12 @@ func _greenhouse_real() -> void:
 			_box(Vector3(0.1, 9.4, 11.2), GREEN_AT + _g(Vector3(3.95, 4.6, 0.65)), Color(0.07, 0.12, 0.05)),
 			_box(Vector3(7.8, 9.4, 0.1), GREEN_AT + _g(Vector3(0, 4.6, -5.0)), Color(0.98, 0.90, 0.58))]:
 		b.rotation_degrees.y = -90.0 if dusk else 0.0
+		green_back.append(b)
 		b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# แสงอุ่นลอดกลางม่าน กับแสงเขียวจากหลังคา
-	_omni(GREEN_AT + _g(Vector3(0, 3.0, -1.6)), 7.0, Color(1.0, 0.86, 0.50)).light_energy = 1.8
-	_omni(GREEN_AT + _g(Vector3(0, 6.2, 2.6)), 9.0, Color(0.86, 1.0, 0.66)).light_energy = 1.5
+	green_light = [_omni(GREEN_AT + _g(Vector3(0, 3.0, -1.6)), 7.0, Color(1.0, 0.86, 0.50)), _omni(GREEN_AT + _g(Vector3(0, 6.2, 2.6)), 9.0, Color(0.86, 1.0, 0.66))]
+	green_light[0].light_energy = 1.8
+	green_light[1].light_energy = 1.5
 	for i in 4:
 		_crow(GREEN_AT + _g(Vector3(-1.4 + i * 0.95, 0, 3.44 - (i % 2) * 2.0)), 1)
 	for i in 3:
@@ -1907,14 +1981,20 @@ func _process(delta: float) -> void:
 	_fog_in = move_toward(_fog_in, 1.0 if maze_fog else 0.0, delta * 0.7)
 	env.fog_depth_begin = lerpf(20.0, 11.0, _fog_in)
 	env.fog_depth_end = lerpf(78.0, 30.0, _fog_in)
-	for k in _fish.size():
-		var f: Array = _fish[k]
-		var ft := _t * 0.55 + k * 1.9
-		(f[0] as Node3D).position = f[1] + Vector3(sin(ft) * 0.10, sin(ft * 1.3) * 0.05, cos(ft * 0.8) * 0.10)
-		(f[0] as Node3D).rotation.y = f[2] + sin(ft) * 0.22
 	for c: Dictionary in _crows:
 		var n: Node3D = c.n
 		var t: float = _t + c.ph
+		n.visible = not (crows_gone and zone(c.home) == "green")
+		if crows_up > 0.0 and c.kind > 0:
+			# ทั้งฝูงบินขึ้นพร้อมกันในฉากจบ
+			n.position = c.home + Vector3(sin(t * 1.4) * 1.2, crows_up * (5.0 + c.ph * 0.25), cos(t * 1.1) * 1.2)
+			n.rotation.y = t * 1.6
+			continue
+		if crows_stare and c.kind == 1:
+			# ทุกตัวหยุดเดิน หันหาม่านผืนที่สอง
+			n.position = c.home
+			n.rotation.y = PI / 2 if dusk else PI
+			continue
 		if c.kind == 0:
 			n.rotation.y = 0.6 * roundf(sin(t * 0.7))
 		elif c.kind == 1:
@@ -1957,32 +2037,37 @@ func _peek_house() -> void:
 		l.light_energy = 0.8
 		l.light_color = Color(1.0, 0.86, 0.66)
 		_peek.add_child(l)
-	# วันที่ 1 เธอยืนหันหลังมองหน้าต่าง / วันที่ 2 เก้าอี้สองตัว ตัวหนึ่งว่าง / วันที่ 3 เธอหันมา
-	for d in 3:
+	# วันที่ 1 ว่างเปล่า / 2 มีของแต่ไม่มีคน / 3 เด็กยืนหันหลัง / 4 เด็กก้มส่องบ้านที่เล็กกว่า
+	# 5 เธอหันมา / 6 เหลือเก้าอี้ตัวเดียว / 7 ว่างเปล่าอีกครั้ง / 8 เก้าอี้สองตัวรออยู่
+	for d in 8:
 		var n := Node3D.new()
 		n.set_meta("day", d + 1)
 		_peek.add_child(n)
+		if d in [0, 6]:
+			continue
 		_peek_prop(n, "bed", 1.45, Vector3(-1.75, FLOOR2, -0.2), 90)
 		_peek_prop(n, "tree", 1.5, Vector3(1.5, FLOOR2, -0.4), 180)
 		_peek_prop(n, "armchair", 0.7, Vector3(-0.98, FLOOR1, 0.1), 90)
-		if d > 0:
-			_peek_prop(n, "armchair", 0.7, Vector3(0.98, FLOOR1, 0.1), -90)
+		if d != 5:
+			_peek_prop(n, "armchair", 0.7, Vector3(0.98 if d != 3 else 1.75, FLOOR1, 0.1 if d != 3 else -0.3), -90)
+		if not d in [2, 3, 4]:
+			continue
 		var doll: Node3D = (load("res://models/meiti.glb") as PackedScene).instantiate()
 		doll.scale = Vector3.ONE * 0.7
 		n.add_child(doll)
 		var ap: AnimationPlayer = doll.find_child("AnimationPlayer", true, false)
-		ap.play("Sit" if d == 1 else "Idle")
+		ap.play("Idle")
 		ap.advance(2.0)
 		ap.pause()
-		if d == 0:
-			doll.position = Vector3(1.05, FLOOR1, -0.55)
+		if d == 2:
+			doll.position = Vector3(0.0, FLOOR1, -0.55)
 			doll.rotation_degrees.y = 180
-		elif d == 1:
-			doll.position = Vector3(-0.56, FLOOR1 + 0.13, 0.1)
-			doll.rotation_degrees.y = 90
+		elif d == 3:
+			doll.position = Vector3(0.35, FLOOR1, 0.75)
+			doll.rotation_degrees.y = 180
+			_peek_prop(n, "toy_house", 0.5, Vector3(0.35, FLOOR1, -0.25), 0)
 		else:
 			doll.position = Vector3(0, FLOOR1, 0.85)
-			_peek_prop(n, "toy_house", 0.42, Vector3(0.0, FLOOR2, 0.5), 0)
 
 func _peek_prop(n: Node3D, id: String, h: float, p: Vector3, yaw: float) -> void:
 	var m := load_fit(id, h)

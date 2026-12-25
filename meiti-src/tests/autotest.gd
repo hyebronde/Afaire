@@ -84,7 +84,32 @@ func walk_route(from: Vector3, to: Vector3) -> int:
 	w.stair_s = -1.0
 	return stuck
 
+## ยืนตรงจุดของของแปลก แล้วรอให้นับ
+func see(k: String) -> bool:
+	var o: Dictionary = Data.ODDS[g.day][k]
+	if o.has("by"):
+		await use(o.by)
+		await until(func() -> bool: return g.mode in [g.Mode.PLAY, g.Mode.PEEK, g.Mode.BOOK], 60.0)
+		if g.mode == g.Mode.PEEK:
+			await tap("use")
+	else:
+		g.world.stair_s = -1.0
+		var at: Vector3 = g.odd.fish_at[g.odd.loose] if o.has("fish") else o.at
+		if o.has("fish"):
+			at.y = World.UP if at.y > World.UP else 0.0
+		g.meiti.position = at
+		for i in 4: await process_frame
+	return g.odd.seen.has(k)
+
+func sleep_to(d: int) -> bool:
+	await use("bed")
+	return await until(func() -> bool: return g.day == d and g.mode == g.Mode.PLAY, 60.0)
+
+func play() -> bool:
+	return await until(func() -> bool: return g.mode == g.Mode.PLAY, 90.0)
+
 func run() -> void:
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://meiti_save.json"))
 	g = load("res://main.tscn").instantiate()
 	root.add_child(g)
 	Engine.time_scale = 1.0 if shots else 6.0
@@ -102,78 +127,132 @@ func run() -> void:
 		await until(func() -> bool: return g.mode == g.Mode.PLAY)
 		Input.action_release("down")
 		ok(near == t[0] and sat and g.done.is_empty(), "นั่งพักรอบแรก: " + t[0])
+	# เดินถึงกันทุกที่
 	ok(w.walk(Vector3(0, 0, -2.95), Vector2(0, -0.2)).z > -3.1, "ม่านปิด ออกไปไม่ได้")
 	w.set_curtain(1.0)
-	var names := w.spots.keys()
 	var bad := 0
-	for id in names:
+	for id: String in w.spots:
 		bad += walk_route(w.spots["bed"].at, w.spots[id].at)
-	bad += walk_route(w.spots["green"].at, w.spots["bed"].at)
-	if w.dusk:
-		bad += walk_route(w.spots["bed"].at, Vector3(-30.5, 0, 0.9)) + walk_route(Vector3(-30.5, 0, 0.9), w.spots["pond"].at)
-		bad += walk_route(w.maze_at(0, 4.2), w.spots["green"].at)
-	ok(bad == 0, "เดินจากห้องนอนไปได้ทุกที่ และกลับจากเรือนกระจกได้")
+	bad += walk_route(w.spots["green"].at, w.spots["bed"].at) + walk_route(w.maze_at(0, 4.2), w.spots["green"].at)
+	ok(bad == 0, "เดินจากห้องนอนไปได้ทุกจุด และกลับได้")
 	w.set_curtain(0.0)
-	g.meiti.position = Vector3(-18.2, World.UP, 0.4)
+	# วันที่ 1
+	g.odd.seen = {}
+	g.odd.setup_day(1, false)
+	ok(await use("toy") and g.mode == g.Mode.PLAY and not g.key_found, "วันที่ 1: บ้านของเล่นยังมืด")
+	ok(await sleep_to(1) and g.loop_n == 2, "นอนก่อนเจอเหตุการณ์ ตื่นมาเป็นวันเดิม")
+	ok(await see("lamp") and await see("drape"), "วันที่ 1: เห็นโคมกระพริบ กับม่านที่เปิดไม่ออก")
+	ok(g.odd.unlocked, "เห็นครบสองอย่าง ไฟในบ้านของเล่นเปิด")
+	ok(await see("loop") and await see("crows"), "วันที่ 1: ของแปลกอีกสองอย่าง")
 	for id in ["curtain", "letter"]:
 		ok(await use(id), "วันที่ 1: " + id)
-	ok(g.mail == "new" and g.mode == g.Mode.PLAY, "ถือจดหมายไว้ก่อนได้")
-	g.meiti.position = w.GREEN_AT + w._g(Vector3(-1.5, 0, 3.0))
 	await tap("mail")
-	ok(g.mode == g.Mode.LETTER and g.mail == "read", "เปิดจดหมายในเรือนกระจก")
+	ok(g.mode == g.Mode.LETTER and g.ui.letter_l.text.contains("บางอย่างจะรอ"), "จดหมายรอบ 2 บอกใบ้")
 	await close_letter()
 	for id in ["chair1", "plants", "pond", "radio", "green"]:
 		ok(await use(id), "วันที่ 1: " + id)
-	ok(await use("toy") and g.mode == g.Mode.PEEK, "ส่องบ้านของเล่น")
-	await tap("use")
-	ok(g.mode == g.Mode.PLAY, "ถอยออกจากบ้านของเล่น")
-	g.meiti.position = w.maze_at(0, 4.2) if w._maze_real else Vector3(w._cell(2, 3).x, 0, w._cell(2, 3).y)
+	g.meiti.position = Vector3(-29.8, 0, 1.0)
+	await process_frame
 	await tap("mail")
-	await until(func() -> bool: return g.mode == g.Mode.PLAY)
-	ok(g.mail == "reply" and g.reply_place == "maze", "ตอบจดหมายในเขาวงกต")
-	ok(await use("far") and await until(func() -> bool: return g.mode == g.Mode.PLAY), "เข้าบ้านอีกหลัง")
-	ok(w.zone(g.meiti.position) == "hall", "กลับมาอยู่บ้านตัวเอง")
-	for id in ["mailbox", "bed"]:
-		ok(await use(id), "วันที่ 1: " + id)
-	ok(await until(func() -> bool: return g.day == 2 and g.mode == g.Mode.PLAY), "เข้าวันที่ 2")
-	ok(g.auto and not g.control, "กิจวัตรเดินเอง")
+	await play()
+	ok(g.mail == "reply" and g.reply_place == "annex", "ตอบจดหมายในห้องปลาแก้ว")
+	ok(await use("mailbox"), "ส่งจดหมาย")
+	ok(await use("toy") and g.mode == g.Mode.PEEK and g.key_found, "ส่องบ้านของเล่น ข้างในว่าง ได้เหตุการณ์")
+	await tap("use")
+	ok(await sleep_to(2) and g.loop_n == 1 and g.auto, "เข้าวันที่ 2 กิจวัตรเดินเอง")
+	# วันที่ 2
 	Input.action_press("fast")
 	Engine.time_scale = 4.0
 	ok(await until(func() -> bool: return g.mode == g.Mode.LETTER), "รอบ 1: ลงบันไดไปอ่านจดหมายเอง")
-	ok(g.ui.letter_l.text.contains("ใบไม้"), "จดหมายรู้ว่าเมื่อวานเขียนในเขาวงกต")
+	ok(g.ui.letter_l.text.contains("เงาปลา"), "จดหมายรู้ว่าเมื่อวานเขียนในห้องปลาแก้ว")
 	await close_letter()
-	ok(await until(func() -> bool: return g.loop_n == 2 and g.mode == g.Mode.PLAY, 400.0), "ไม่เจอกุญแจ วันที่ 2 วนใหม่")
+	ok(await until(func() -> bool: return g.loop_n == 2 and g.mode == g.Mode.PLAY, 500.0), "ไม่เจอเหตุการณ์ วันที่ 2 วนใหม่")
 	Input.action_release("fast")
-	ok(g.stats.told, "รอบ 2: เกมบอกปุ่มขัดจังหวะ")
 	await until(func() -> bool: return g.mode == g.Mode.LETTER)
 	await close_letter()
 	ok(await until(func() -> bool: return g.next_step() == "chair1" and g.wait > 1.8), "เธอลังเลหน้าเก้าอี้")
 	Input.action_press("left")
-	await process_frame
-	await process_frame
+	for i in 2: await process_frame
 	Input.action_release("left")
 	ok(g.control and g.stats.interrupts == 1, "ขยับแล้วขัดจังหวะได้")
-	ok(await use("chair2") and g.key_found, "นั่งเก้าอี้อีกตัว ได้กุญแจของวัน")
-	ok(await use("camera"), "หยิบกล้อง")
-	g.meiti.position = Vector3(10.4, 0, 1.6)
-	await tap("lens")
-	g.yaw = 0.06
-	g.pitch = -0.05
-	await process_frame
-	if DisplayServer.get_name() != "headless":
-		await tap("shoot")
-		await until(func() -> bool: return g.stats.photos == 1 and g.ui.visible)
-		ok(g.clue_photo, "ถ่ายเบาะแสติด")
-	await tap("lens")
-	ok(g.mode == g.Mode.PLAY and g.meiti.visible, "วางกล้อง")
-	ok(await use("curtain") and w.curtain_open < 0.5, "ผู้เล่นปิดม่านเองได้")
-	ok(g.next_step() == "curtain", "ถ้าปล่อยมือ เธอจะเปิดม่านก่อนออกไป")
-	g.meiti.position = Vector3(26.0, 0, -26.0)
-	Input.action_press("fast")
-	ok(await until(func() -> bool: return g.day == 3 and g.mode == g.Mode.PLAY, 500.0), "ปล่อยเธอไว้ในเรือนกระจก เธอหาทางกลับไปทำกิจวัตรจนจบวัน")
-	Input.action_release("fast")
-	ok(await use("letter") and g.mode == g.Mode.LETTER, "จดหมายวันที่ 3")
+	ok(await use("chair2") and g.key_found, "นั่งเก้าอี้อีกตัว")
+	ok(await use("camera") and g.has_camera, "หยิบกล้อง")
+	for k in ["lamps", "fish", "lotus", "toy"]:
+		ok(await see(k), "วันที่ 2 ของแปลก: " + k)
+	ok(await sleep_to(3), "เข้าวันที่ 3")
+	Engine.time_scale = 1.0 if shots else 6.0
+	# วันที่ 3
+	ok(await use("letter") and g.mode == g.Mode.LETTER, "วันที่ 3: จดหมายเช้า")
 	await close_letter()
-	ok(await until(func() -> bool: return g.mode == g.Mode.END), "จบต้นแบบ")
+	for k in ["fish", "toy"]:
+		ok(await see(k), "วันที่ 3 ของแปลก: " + k)
+	ok(g.odd.unlocked, "วันที่ 3: เมฆลอยขึ้น")
+	ok(await see("knock") and await see("cloud"), "วันที่ 3: เสียงเคาะตอบ กับเมฆ")
+	await use("letters")
+	ok(g.mode == g.Mode.PILE, "เปิดกองจดหมาย")
+	for i in 6: await tap("right")
+	ok(g.pile_i == 6 and g.mode == g.Mode.PILE, "ไล่อ่านครบ 7 ฉบับ")
+	await tap("left")
+	ok(g.pile_i == 5, "ย้อนกลับได้")
+	await tap("use")
+	await tap("use")
+	ok(g.key_found and await sleep_to(4), "เข้าวันที่ 4")
+	# วันที่ 4
+	ok(await use("toy") and g.mode == g.Mode.PLAY, "วันที่ 4: บ้านของเล่นมืดก่อน")
+	for k in ["lamps", "fish", "breath", "shade"]:
+		ok(await see(k), "วันที่ 4 ของแปลก: " + k)
+	ok(await use("toy") and g.mode == g.Mode.PEEK, "วันที่ 4: ส่องได้แล้ว")
+	await tap("use")
+	ok(await use("eye"), "มองลอดม่าน")
+	ok(await until(func() -> bool: return g.odd.eye.visible), "ดวงตาโผล่")
+	ok(await play() and g.key_found and not g.odd.eye.visible, "ฉากดวงตาจบ")
+	ok(await sleep_to(5), "เข้าวันที่ 5")
+	# เซฟกลับมาเล่นต่อได้
+	var s: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("user://meiti_save.json"))
+	ok(int(s.day) == 5 and s.camera and s.entries.size() == g.entries.size(), "เซฟเก็บวันที่ 5 กับสมุดไว้")
+	g._resume()
+	ok(await until(func() -> bool: return g.mode == g.Mode.PLAY) and g.day == 5 and g.entries.size() == s.entries.size(), "เล่นต่อจากเซฟได้")
+	# วันที่ 5
+	for k in ["p1", "p3", "p5"]:
+		ok(await see(k), "วันที่ 5 ถ่ายภาพ: " + k)
+	ok(g.key_found, "ถ่ายครบสามจุด")
+	for k in ["p2", "p4", "red"]:
+		ok(await see(k), "วันที่ 5: " + k)
+	for i in 30: await process_frame
+	ok(g.odd.red > 0.9, "เรือนกระจกเป็นสีแดง")
+	ok(await sleep_to(6) and g.odd.red == 0.0, "เข้าวันที่ 6")
+	# วันที่ 6
+	ok(not w._twin.visible and w._ok(Vector2(9.7, -1.3), false), "เก้าอี้หาย เดินผ่านที่ว่างได้")
+	for k in ["chair", "rain", "lotus", "radio"]:
+		ok(await see(k), "วันที่ 6 ของแปลก: " + k)
+	ok(await use("finger"), "เงยหน้ามองเพดานน้ำ")
+	ok(await play() and g.key_found, "ฉากปลายนิ้วจบ")
+	ok(await sleep_to(7), "เข้าวันที่ 7")
+	# วันที่ 7
+	for k in ["none", "still", "dust", "toy"]:
+		ok(await see(k), "วันที่ 7 ของแปลก: " + k)
+	g.meiti.position = Vector3(-18.2, World.UP, 0.4)
+	await process_frame
+	ok(not g.can_do("lamp"), "โคมยังไม่ดับ ยังไม่มีไอคอน")
+	ok(await until(func() -> bool: return g.lamp_ready), "โคมกระพริบแล้วดับหมด")
+	ok(g.odd.lit.max() < 0.05, "โคมมืดทุกใบ")
+	ok(await use("lamp") and g.key_found, "จุดโคมเอง")
+	ok(await sleep_to(8), "เข้าวันที่ 8")
+	# วันที่ 8
+	for k in ["trail", "gone"]:
+		ok(await see(k), "วันที่ 8 ของแปลก: " + k)
+	await use("far")
+	ok(await until(func() -> bool: return g.mode == g.Mode.BOOK), "เจอสมุดในบ้านอีกหลัง")
+	await tap("use")
+	ok(g.mode == g.Mode.CHOOSE, "เลือกภาพใส่ซอง")
+	await tap("use")
+	ok(await play() and g.mail == "final", "ออกมาพร้อมซอง")
+	ok(await use("mailbox") and g.key_found, "ส่งจดหมายฉบับสุดท้าย")
+	await use("bed")
+	ok(await until(func() -> bool: return g.day == 9), "เช้าสุดท้าย")
+	Input.action_press("fast")
+	ok(await until(func() -> bool: return g.mode == g.Mode.END, 400.0), "เธอเดินไปเอง จบเกม")
+	Input.action_release("fast")
+	ok(not FileAccess.file_exists("user://meiti_save.json"), "จบแล้วล้างเซฟ")
 	print("RESULT ", "OK" if fails == 0 else "%d FAILED" % fails)
 	quit(fails)
