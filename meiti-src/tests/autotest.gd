@@ -90,6 +90,18 @@ func run() -> void:
 	Engine.time_scale = 1.0 if shots else 6.0
 	await until(func() -> bool: return g.mode == g.Mode.PLAY)
 	var w: World = g.world
+	# นั่งเล่นได้ตั้งแต่ต้นเกม จากด้านไหนก็ได้ และไม่ไปนับเป็นกิจวัตร
+	for t in [["chair1", Vector3(14.75, 0, -0.7)], ["chair1", Vector3(13.4, 0, 0.4)], ["sofa", Vector3(15.3, 0, 1.9)], ["chaise", Vector3(4.9, 0, -1.6)]]:
+		g.meiti.position = t[1]
+		await process_frame
+		var near: String = g._nearest()
+		await tap("use")
+		var sat: bool = g.mode == g.Mode.BUSY and g.meiti.position.is_equal_approx(w.spots[t[0]].sit)
+		await until(func() -> bool: return g.act_t > 0.8)
+		Input.action_press("down")
+		await until(func() -> bool: return g.mode == g.Mode.PLAY)
+		Input.action_release("down")
+		ok(near == t[0] and sat and g.done.is_empty(), "นั่งพักรอบแรก: " + t[0])
 	ok(w.walk(Vector3(0, 0, -2.95), Vector2(0, -0.2)).z > -3.1, "ม่านปิด ออกไปไม่ได้")
 	w.set_curtain(1.0)
 	var names := w.spots.keys()
@@ -97,13 +109,16 @@ func run() -> void:
 	for id in names:
 		bad += walk_route(w.spots["bed"].at, w.spots[id].at)
 	bad += walk_route(w.spots["green"].at, w.spots["bed"].at)
+	if w.dusk:
+		bad += walk_route(w.spots["bed"].at, Vector3(-30.5, 0, 0.9)) + walk_route(Vector3(-30.5, 0, 0.9), w.spots["pond"].at)
+		bad += walk_route(w.maze_at(0, 4.2), w.spots["green"].at)
 	ok(bad == 0, "เดินจากห้องนอนไปได้ทุกที่ และกลับจากเรือนกระจกได้")
 	w.set_curtain(0.0)
 	g.meiti.position = Vector3(-18.2, World.UP, 0.4)
 	for id in ["curtain", "letter"]:
 		ok(await use(id), "วันที่ 1: " + id)
 	ok(g.mail == "new" and g.mode == g.Mode.PLAY, "ถือจดหมายไว้ก่อนได้")
-	g.meiti.position = w.GREEN_AT + Vector3(-1.5, 0, 3.0)
+	g.meiti.position = w.GREEN_AT + w._g(Vector3(-1.5, 0, 3.0))
 	await tap("mail")
 	ok(g.mode == g.Mode.LETTER and g.mail == "read", "เปิดจดหมายในเรือนกระจก")
 	await close_letter()

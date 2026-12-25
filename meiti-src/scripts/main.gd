@@ -17,6 +17,7 @@ var auto := false          ## วันนี้กิจวัตรเดิ�
 var control := true        ## ตอนนี้ผู้เล่นคุมอยู่หรือไม่
 var idle := 0.0
 var wait := 0.0            ## เวลาที่เธอหยุดก่อนทำ
+var resting := false
 var key_found := false     ## กุญแจของวันที่ 2: นั่งเก้าอี้อีกตัว
 var has_camera := false
 var entries: Array = []    ## สมุดบันทึก อยู่ข้ามวัน
@@ -39,6 +40,8 @@ var time_now := 0.0
 var time_goal := 0.0
 var yaw := 0.0
 var pitch := 0.0
+var view_yaw := 0.0       ## ทิศที่กล้องหัน ปุ่มเดินอิงตามนี้
+var key_yaw := 0.0        ## ทิศของปุ่มที่กดค้างอยู่ เปลี่ยนเมื่อปล่อยปุ่มเท่านั้น
 var was_locked := false   ## เบราว์เซอร์ปลดเมาส์เองได้เมื่อกด Esc
 
 ## สถิติที่ใช้ตัดสินว่ากลไกนี้ใช้ได้หรือไม่
@@ -150,7 +153,7 @@ func _finish() -> void:
 	ui.help.text = ""
 	ui.end_l.visible = true
 	var first: String = "ไม่ได้ขัดเลย" if stats.first_interrupt < 0 else "%d วินาทีหลังเริ่มวันที่ 2%s" % [stats.first_interrupt, " (หลังเกมบอกปุ่ม)" if stats.told else " (โดยไม่มีใครบอก)"]
-	ui.end_l.text = "จบต้นแบบ\n\nขัดจังหวะครั้งแรก: %s\nขัดจังหวะทั้งหมด: %d ครั้ง\nวันที่ 2 วน: %d รอบ\nถ่ายภาพ: %d ใบ\nไปมาแล้ว: %d จาก 10 ที่\nเร่งเวลา: %d วินาที\nเล่นทั้งหมด: %d นาที %d วินาที\n\nกด C คัดลอกผลส่งให้คนทำเกม        กด R เริ่มใหม่" % [
+	ui.end_l.text = "จบต้นแบบ\n\nขัดจังหวะครั้งแรก: %s\nขัดจังหวะทั้งหมด: %d ครั้ง\nวันที่ 2 วน: %d รอบ\nถ่ายภาพ: %d ใบ\nไปมาแล้ว: %d จาก 11 ที่\nเร่งเวลา: %d วินาที\nเล่นทั้งหมด: %d นาที %d วินาที\n\nกด C คัดลอกผลส่งให้คนทำเกม        กด R เริ่มใหม่" % [
 		first, stats.interrupts, stats.loops, stats.photos, stats.places, stats.ff, int(clock_all) / 60, int(clock_all) % 60]
 	_save_stats()
 
@@ -209,6 +212,8 @@ func _process(delta: float) -> void:
 				ui.end_l.text = ui.end_l.text.replace("กด C คัดลอกผลส่งให้คนทำเกม", "คัดลอกแล้ว ขอบคุณ")
 			if Input.is_action_just_pressed("restart"):
 				get_tree().reload_current_scene()
+	var seated: bool = mode == Mode.BUSY and act_id != "reply" and world.spots[act_id].has("sit")
+	meiti.body.position.y = lerpf(meiti.body.position.y, 0.0 if seated else world.floor_at(meiti.position), 1.0 - exp(-delta * 10.0))
 	if mode != Mode.LENS and mode != Mode.PEEK:
 		_look_third(delta)
 
@@ -230,6 +235,9 @@ func _zone_check() -> void:
 
 func _play(delta: float) -> void:
 	var v := Input.get_vector("left", "right", "up", "down")
+	if v == Vector2.ZERO:
+		key_yaw = view_yaw
+	v = v.rotated(-key_yaw)
 	if day >= 2 and Input.is_action_just_pressed("book"):
 		ui.fill_book(entries)
 		ui.book.visible = true
@@ -363,7 +371,9 @@ func next_step() -> String:
 func can_do(id: String) -> bool:
 	if id == "curtain" and day == 2:
 		return true
-	if id in ["pond", "radio", "toy", "green", "far"]:
+	if id in ["pond", "radio", "toy", "green", "far", "sofa", "chaise", "chair1"]:
+		return true
+	if id == "chair2" and (done.has(id) or day == 3):
 		return true
 	if done.has(id):
 		return false
@@ -378,7 +388,17 @@ func can_do(id: String) -> bool:
 		"bed": return done.has("mailbox")
 	return true
 
+## นั่งเล่นเฉย ๆ ไม่นับเป็นขั้นของกิจวัตร
+func _just_sitting(id: String) -> bool:
+	if id in ["sofa", "chaise"]:
+		return true
+	if id == "chair1":
+		return done.has(id) or day == 3 or (day == 1 and next_step() != id)
+	return id == "chair2" and (done.has(id) or day == 3)
+
 func _prompt(id: String) -> String:
+	if _just_sitting(id):
+		return "นั่งพัก"
 	if id == "curtain" and world.curtain_open > 0.5:
 		return "ปิดม่าน"
 	if id == "radio" and sfx._radio_on:
@@ -391,7 +411,7 @@ func _nearest() -> String:
 		return best
 	var bd := Data.REACH
 	for id: String in world.spots:
-		var d := meiti.position.distance_to(world.spots[id].at)
+		var d := world.reach(id, meiti.position)
 		if d < bd and can_do(id):
 			bd = d
 			best = id
@@ -399,8 +419,9 @@ func _nearest() -> String:
 
 func _begin(id: String, by_routine: bool) -> void:
 	if day == 1 and id == "chair2":
-		ui.toast("เธอไม่เคยนั่งตัวนี้")
+		ui.toast("เธอไม่เคยนั่งตัวนี้  วันนี้ก็ยังไม่กล้า")
 		return
+	resting = _just_sitting(id) and not by_routine
 	act_id = id
 	act_t = 0.0
 	act_auto = by_routine
@@ -429,7 +450,7 @@ func _begin(id: String, by_routine: bool) -> void:
 		curtain_tw.tween_method(world.set_curtain, world.curtain_open, curtain_goal, Data.ACTIONS[id].secs).set_trans(Tween.TRANS_SINE)
 
 func _busy(delta: float) -> void:
-	var secs: float = 2.4 if act_id == "reply" else Data.ACTIONS[act_id].secs
+	var secs: float = 2.4 if act_id == "reply" else (30.0 if resting else Data.ACTIONS[act_id].secs)
 	if act_auto:
 		if Input.is_action_pressed("fast"):
 			delta *= Data.FAST_FORWARD
@@ -439,10 +460,13 @@ func _busy(delta: float) -> void:
 			_interrupt()
 			return
 	# กิจกรรมเล่น ๆ เลิกเมื่อไรก็ได้ แค่ขยับ
-	if act_id in ["pond", "radio", "green"] and act_t > 0.6 and Input.get_vector("left", "right", "up", "down") != Vector2.ZERO:
+	if (resting or act_id in ["pond", "radio", "green"]) and act_t > 0.6 and Input.get_vector("left", "right", "up", "down") != Vector2.ZERO:
 		act_t = secs
 	act_t += delta
 	ui.bar.value = act_t / secs
+	if resting:
+		ui.bar.visible = false
+		ui.prompt.text = "เดินเพื่อลุก"
 	if act_t >= secs:
 		_complete(act_id)
 
@@ -462,6 +486,9 @@ func _complete(id: String) -> void:
 		_help()
 		return
 	meiti.position = world.spots[id].at
+	if resting:
+		resting = false
+		return
 	var note: String = Data.ACTIONS[id].note
 	match id:
 		"curtain":
@@ -562,13 +589,20 @@ func _look_third(delta: float, snap := false) -> void:
 	var goal := Vector3.ZERO
 	var tilt := -5.0
 	var fov := 48.0
+	var turn := 0.0
 	match world.zone(p):
 		"bedroom":
 			goal = Vector3(clampf(p.x, -19.5, -17.0), World.UP + 2.3, 8.0)
 		"stairs":
 			goal = Vector3(clampf(p.x, -12.5, -5.0), p.y + 2.4, 9.0)
 		"empty":
-			goal = Vector3(-18.6, 2.1, 7.4)
+			goal = Vector3(clampf(p.x, -21.4, -18.6) if world.dusk else -18.6, 2.1, 7.4)
+		"annex":
+			# มองผ่านอุโมงค์เข้าไปทางทิศตะวันตก
+			goal = Vector3(clampf(p.x + 4.4, -26.5, -21.0), 1.95, 0.95)
+			tilt = 5.0
+			fov = 70.0
+			turn = PI / 2
 		"tea":
 			goal = Vector3(clampf(p.x, 11.4, 12.4), 2.2, 7.2)
 		"hall":
@@ -585,6 +619,9 @@ func _look_third(delta: float, snap := false) -> void:
 			if world._green_real:
 				goal = Vector3(clampf(p.x, world.GREEN_AT.x - 0.6, world.GREEN_AT.x + 0.6), 3.2, world.GREEN_AT.z + 11.14)
 				tilt = 3.0
+			if world.dusk:
+				goal = Vector3(world.GREEN_AT.x - 11.14, 3.2, clampf(p.z, world.GREEN_AT.z - 0.6, world.GREEN_AT.z + 0.6))
+				turn = -PI / 2
 		"far":
 			goal = p + Vector3(0, 3.4, 8.0)
 			tilt = -3.0
@@ -601,10 +638,17 @@ func _look_third(delta: float, snap := false) -> void:
 					goal.z = p.z + 5.0
 				else:
 					goal.z = -5.6
+					if world.dusk:
+						# หลังบ้านถอยกล้องไม่ได้ จึงเงยขึ้นและใช้มุมกว้างแทน
+						var tight := clampf((p.z + 11.2) / 3.0, 0.0, 1.0)
+						goal.y = lerpf(2.7, 3.1, tight)
+						tilt = lerpf(-8.0, -24.0, tight)
+						fov = lerpf(48.0, 66.0, tight)
 	var far_jump := cam.position.distance_to(goal) > 26.0
 	var k := 1.0 if snap or far_jump else 1.0 - exp(-delta * 3.2)
 	cam.position = cam.position.lerp(goal, k)
-	cam.rotation = Vector3(lerp_angle(cam.rotation.x, deg_to_rad(tilt), k), 0, 0)
+	view_yaw = turn
+	cam.rotation = Vector3(lerp_angle(cam.rotation.x, deg_to_rad(tilt), k), lerp_angle(cam.rotation.y, turn, k), 0)
 	cam.fov = lerpf(cam.fov, fov, k)
 
 func _raise_camera() -> void:

@@ -31,8 +31,8 @@ var spots := {
 	"bed": {"at": Vector3(-20.5, UP, -0.9), "focus": Vector3(-22.4, UP + 1.1, -1.6)},
 	"curtain": {"at": Vector3(0, 0, -2.6), "focus": Vector3(0, 1.9, -3.6)},
 	"letter": {"at": Vector3(2.3, 0, -2.2), "focus": Vector3(2.7, 0.1, -2.8)},
-	"chair1": {"at": Vector3(12.8, 0, 0.6), "focus": Vector3(13.4, 1.2, -0.7), "sit": Vector3(12.9, 0.187, -0.7), "dir": Vector2(-1, 0)},
-	"chair2": {"at": Vector3(10.1, 0, 0.1), "focus": Vector3(9.7, 1.1, -1.3), "sit": Vector3(10.3, 0.187, -1.3), "dir": Vector2(1, 0)},
+	"chair1": {"at": Vector3(12.8, 0, 0.6), "focus": Vector3(13.4, 1.2, -0.7), "sit": Vector3(12.9, 0.187, -0.7), "dir": Vector2(-1, 0), "rect": Rect2(12.7, -1.4, 1.5, 1.3)},
+	"chair2": {"at": Vector3(10.1, 0, 0.1), "focus": Vector3(9.7, 1.1, -1.3), "sit": Vector3(10.3, 0.187, -1.3), "dir": Vector2(1, 0), "rect": Rect2(9.05, -1.95, 1.3, 1.3)},
 	"camera": {"at": Vector3(15.2, 0, -2.3), "focus": Vector3(15.4, 1.75, -3.6)},
 	"plants": {"at": Vector3(-1.9, 0, -10.2), "focus": Vector3(-3.2, 0.5, -10.4)},
 	"write": {"at": Vector3(-12.6, 0, -13.6), "focus": Vector3(-14, 0.3, -14.4)},
@@ -45,7 +45,7 @@ var spots := {
 }
 
 const ZONE_NAMES := {"bedroom": "ห้องนอน", "hall": "โถงม่าน", "stairs": "บันไดวน", "empty": "ห้องเปล่า", "tea": "มุมจิบชา",
-	"lawn": "สนามหญ้า", "pond": "บ่อดอกบัว", "maze": "เขาวงกต", "green": "เรือนกระจก", "far": "บ้านอีกหลัง"}
+	"annex": "ห้องปลาแก้ว", "lawn": "สนามหญ้า", "pond": "บ่อดอกบัว", "maze": "เขาวงกต", "green": "เรือนกระจก", "far": "บ้านอีกหลัง"}
 
 var letter_mesh: MeshInstance3D
 var camera_mesh: Node3D
@@ -93,6 +93,7 @@ var _maze_real := false
 var _stairs_real := false
 var _stair_path: Array[Vector3] = []
 var _tea_real := false
+var _water: StandardMaterial3D
 var _candle: OmniLight3D
 var GREEN_AT := Vector3(28.6, 0, -29.64)
 var _fog_in := 0.0                    ## 1 = อยู่ในเขาวงกต หมอกหนาขึ้น
@@ -102,6 +103,10 @@ var _tint: Array[ShaderMaterial] = []
 var _green_area := Rect2(22.8, -32.6, 11.6, 8.4)
 var _green_block := Rect2(27.9, -29.3, 1.4, 0.9)
 var _peek := Node3D.new()
+var dusk := false                     ## มีชุดฉากพลบค่ำ (dusk_garden.glb) หรือไม่
+var _fish: Array = []
+var _glows: Array = []                ## [วัสดุ, ความแรงเดิม, ตัวคูณตอนกลางคืน]
+var _lantern: OmniLight3D
 var _ring: MeshInstance3D
 var _t := 0.0
 
@@ -120,11 +125,12 @@ const CARPET := Color(0.56, 0.38, 0.47)
 const GLOW := Color(1.0, 0.86, 0.52)
 
 func _ready() -> void:
+	dusk = ResourceLoader.exists("res://models/set/dusk_garden.glb")
 	_maze_real = ResourceLoader.exists("res://models/set/maze.glb")
 	_fit_stairs()
 	_fit_tea()
 	if _maze_real:
-		GREEN_AT = Vector3(MAZE_C.x, 0, -48.44)
+		GREEN_AT = Vector3(44.14, 0, -47.8) if dusk else Vector3(MAZE_C.x, 0, -48.44)
 	_fit_greenhouse_paths()
 	_fit_pond_paths()
 	_make_maze()
@@ -143,6 +149,8 @@ func _ready() -> void:
 	_maze_mesh()
 	_greenhouse()
 	_peek_room()
+	if dusk:
+		_annex()
 	_lens_only()
 	add_child(chair_glow)
 	chair_glow.position = Vector3(10.2, 1.2, -0.9)
@@ -153,6 +161,8 @@ func _ready() -> void:
 	(marker.material_override as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_skin_all()
+	if dusk:
+		_apply_palette()
 	set_curtain(0.0)
 	set_time(0.0)
 	set_day(1)
@@ -231,7 +241,11 @@ func _make_areas() -> void:
 		Rect2(-3.0, -41.4, 6.0, 17), Rect2(9.8, -16.0, 4.2, 2.4),
 		Rect2(27.9, -25.0, 1.4, 3.6), _green_area,
 	]
-	if _maze_real:
+	if dusk:
+		# สวนใช้แผนที่จากโมเดล เหลือเฉพาะในบ้าน อุโมงค์ ห้องปลาแก้ว และเรือนกระจก
+		_areas.resize(6)
+		_areas.append_array([Rect2(-27.6, 0.05, 4.2, 1.8), Rect2(-32.1, -1.4, 5.0, 4.7), _green_area])
+	elif _maze_real:
 		_areas.append(Rect2(9.8, -16.0, 8.4, 2.4))
 		_areas.append(Rect2(GREEN_AT.x - 0.9, GREEN_AT.z + 4.8, 1.8, 2.2))
 	for c in COLS:
@@ -246,6 +260,9 @@ func _make_areas() -> void:
 		Rect2(-20.1, -2.9, 3.0, 2.5), Rect2(-4.3, -11.0, 2.0, 1.2), Rect2(1.9, -19.7, 0.6, 0.6),
 		_green_block, (Rect2(-4.5, 1.65, 0.6, 0.6) if _stairs_real else Rect2(-5.0, 0.5, 0.8, 0.8)), Rect2(-28.9, -24.8, 1.8, 1.6),
 	]
+	if dusk:
+		_blocks.remove_at(8)
+		_blocks.remove_at(4)
 	for k in 7:
 		var q := stair_pos((0.17 + k * 0.035) if _stairs_real else (0.24 + k * 0.125))
 		_blocks.append(Rect2(q.x - 0.75, q.z - 0.75, 1.5, 1.5) if _stairs_real else Rect2(q.x - 0.85, q.z - 0.85, 1.7, 1.7))
@@ -262,7 +279,10 @@ func _ok(p: Vector2, upstairs: bool) -> bool:
 		if b.has_point(p):
 			return false
 	# ในบ่อเดินได้เฉพาะสะพานไม้
-	if _pond_real:
+	if dusk:
+		if p.y < -5.0 and GardenMap.free_at(p):
+			return true
+	elif _pond_real:
 		if _in_water(p):
 			return false
 	elif p.distance_to(POND) < POND_R and not (p.x > -16.4 and absf(p.y + 16.0) < 0.6):
@@ -285,7 +305,7 @@ func _ok(p: Vector2, upstairs: bool) -> bool:
 func _skin_all() -> void:
 	var path := Color(0.52, 0.48, 0.34)
 	var skins := {
-		GRASS: ["grass", 2.6, 0.7], path: ["gravel", 1.7, 0.9],
+		GRASS: ["grass", 3.7, 0.7], path: ["gravel", 1.7, 0.9],
 		Color(0.80, 0.76, 0.66): ["plaster", 3.4, 0.6], SAGE: ["plaster", 3.4, 0.6], SAGE_TOP: ["plaster", 4.2, 0.5],
 		Color(0.55, 0.67, 0.755): ["plaster", 3.4, 0.6], Color(0.715, 0.635, 0.527): ["plaster", 3.0, 0.7],
 		Color(0.35, 0.22, 0.34): ["plaster", 3.0, 0.6], Color(0.72, 0.71, 0.66): ["wallpaper", 1.9, 0.5],
@@ -356,6 +376,15 @@ func climb(dist: float) -> Vector3:
 		return Vector3(S2.x - 0.75, UP, S2.y)
 	return stair_pos(stair_s)
 
+## ระยะถึงจุดที่กดใช้ ของที่มี rect เข้าจากด้านไหนก็ได้
+func reach(id: String, p: Vector3) -> float:
+	var d := p.distance_to(spots[id].at)
+	if spots[id].has("rect") and p.y < 1.0:
+		var q: Rect2 = spots[id].rect
+		var c := Vector2(clampf(p.x, q.position.x, q.end.x), clampf(p.z, q.position.y, q.end.y))
+		d = minf(d, c.distance_to(Vector2(p.x, p.z)) + 0.35)
+	return d
+
 func zone(p: Vector3) -> String:
 	if stair_s >= 0.0:
 		return "stairs"
@@ -364,7 +393,15 @@ func zone(p: Vector3) -> String:
 	if _maze_real and Vector2(p.x, p.z).distance_to(MAZE_C) < MAZE_R:
 		return "maze"
 	if p.z > -4.4:
+		if dusk and p.x < -24.75:
+			return "annex"
 		return "empty" if p.x < -12.7 else ("tea" if p.x > 6.7 else "hall")
+	if dusk:
+		if p.x > 37.4 and p.z < -43.6:
+			return "green"
+		if p.x < -15.0:
+			return "pond"
+		return "far" if p.z < -30.0 and p.x < 13.0 else "lawn"
 	if _maze_real:
 		if p.z < GREEN_AT.z + 6.0 and p.x > 30.0:
 			return "green"
@@ -377,6 +414,16 @@ func zone(p: Vector3) -> String:
 	if p.z < -30.0:
 		return "far"
 	return "lawn"
+
+## พื้นจริงสูงต่ำจากศูนย์เท่าไร ใช้ขยับตัวเธอให้เท้าแตะพื้น
+func floor_at(p: Vector3) -> float:
+	if not dusk or stair_s >= 0.0 or p.y > 1.0:
+		return 0.0
+	if p.z > -4.6:
+		return 0.22 * smoothstep(-24.6, -26.7, p.x)
+	if zone(p) in ["maze", "green"]:
+		return 0.0
+	return -0.08 if GardenMap.path_at(Vector2(p.x, p.z)) else -0.19
 
 # ---------- เส้นทางของกิจวัตร ----------
 
@@ -405,7 +452,26 @@ func _make_nav() -> void:
 	_node(10, Vector3(-18.6, 0, 1.6), [23 if _stairs_real else 2])
 	_node(11, Vector3(11.2, 0, 1.6), [3])
 	_node(12, Vector3(0, 0, -39), [7])
-	if _pond_real:
+	if dusk:
+		for i in [6, 7, 8, 12]:
+			nav.remove_point(i)
+		_node(24, Vector3(-26.0, 0, 0.95), [10])
+		_node(25, Vector3(-29.8, 0, 0.95), [24])
+		var have := {}
+		for r in 49:
+			for c in 84:
+				var w := Vector3(-45.0 + c, 0, -53.0 + r)
+				if not GardenMap.free_at(Vector2(w.x, w.z)):
+					continue
+				var id := 10000 + r * 84 + c
+				_node(id, w)
+				have[id] = true
+				for o in [-1, -84, -85, -83]:
+					if have.has(id + o) and _garden_line(w, nav.get_point_position(id + o)):
+						nav.connect_points(id, id + o)
+		nav.connect_points(5, _grid(Vector3(0, 0, -7)))
+		nav.connect_points(9, _grid(Vector3(10, 0, -15)))
+	elif _pond_real:
 		# อ้อมรอบบ่อได้ ท่าลงน้ำอยู่ด้านหน้า
 		_node(16, Vector3(-12.4, 0, -10.0), [8])
 		_node(13, Vector3(-20.0, 0, -9.9), [16])
@@ -418,7 +484,7 @@ func _make_nav() -> void:
 		_node(13, Vector3(-15.4, 0, -16), [16])
 	_node(14, Vector3(15.0, 0, 1.0), [11])
 	if _maze_real:
-		_node(15, GREEN_AT + Vector3(0, 0, 3.2))
+		_node(15, GREEN_AT + _g(Vector3(0, 0, 3.2)))
 		# ตาข่ายจุดเดินทุก 0.8 เมตรบนทางในเขาวงกต
 		var ids := {}
 		for r in range(-35, 36):
@@ -433,7 +499,12 @@ func _make_nav() -> void:
 					if ids.has(id + o) and _maze_line(w, nav.get_point_position(id + o)):
 						nav.connect_points(id, id + o)
 		nav.connect_points(9, 1000 + (33 + 35) * 71 + 35)
-		nav.connect_points(15, 1000 + 35 * 71 + (-33 + 35))
+		var way_out := 1000 + 35 * 71 + (-33 + 35)
+		if dusk:
+			nav.connect_points(15, _grid(Vector3(37, 0, -48)))
+			nav.connect_points(way_out, _grid(Vector3(43, 0, -42.6)))
+		else:
+			nav.connect_points(15, way_out)
 		return
 	_node(15, Vector3(28.6, 0, -26.6))
 	for c in COLS:
@@ -444,6 +515,25 @@ func _make_nav() -> void:
 		nav.connect_points(100 + k[0].y * COLS + k[0].x, 100 + k[1].y * COLS + k[1].x)
 	nav.connect_points(9, 100 + 2 * COLS)
 	nav.connect_points(15, 100 + 5 * COLS + EXIT_C)
+
+## จุดตาข่ายของสวนที่ใกล้ที่สุด
+func _grid(p: Vector3) -> int:
+	var best := -1
+	var bd := INF
+	for i in nav.get_point_ids():
+		if i >= 10000 and nav.get_point_position(i).distance_to(p) < bd:
+			bd = nav.get_point_position(i).distance_to(p)
+			best = i
+	return best
+
+func _garden_line(a: Vector3, b: Vector3) -> bool:
+	var n := int(ceil(a.distance_to(b) / 0.12))
+	for k in n + 1:
+		var q := a.lerp(b, float(k) / maxi(n, 1))
+		for o: Vector2 in [Vector2(0.1, 0.1), Vector2(-0.1, 0.1), Vector2(0.1, -0.1), Vector2(-0.1, -0.1)]:
+			if not GardenMap.free_at(Vector2(q.x, q.z) + o):
+				return false
+	return true
 
 func _maze_line(a: Vector3, b: Vector3) -> bool:
 	var n := int(ceil(a.distance_to(b) / 0.12))
@@ -458,6 +548,8 @@ func _maze_line(a: Vector3, b: Vector3) -> bool:
 ## ชั้นบน: เส้นตรงต้องไม่ผ่านเตียงหรือต้นไม้
 func _clear(a: Vector3, b: Vector3) -> bool:
 	if a.y < 1.0:
+		if dusk:
+			return a.z > -5.0 or zone(a) == "green" or _garden_line(a, b)
 		if _pond_real:
 			for k in 21:
 				var w := a.lerp(b, k / 20.0)
@@ -483,7 +575,8 @@ func route(from: Vector3, to: Vector3) -> Array:
 		# ดึงเส้นให้ตรง ไม่เดินซิกแซกตามตาข่าย
 		var k := 0
 		while k + 2 < out.size():
-			if zone(out[k]) == "maze" and zone(out[k + 2]) == "maze" and _maze_line(out[k], out[k + 2]):
+			var both := zone(out[k]) == "maze" and zone(out[k + 2]) == "maze"
+			if (both and _maze_line(out[k], out[k + 2])) or (dusk and not both and _garden_line(out[k], out[k + 2])):
 				out.remove_at(k + 1)
 			else:
 				k += 1
@@ -622,20 +715,36 @@ func _omni(p: Vector3, r: float, c: Color) -> OmniLight3D:
 	return l
 
 func set_time(t: float) -> void:
-	var dusk := smoothstep(0.45, 0.82, t)
+	var eve := smoothstep(0.45, 0.82, t)
 	var night := smoothstep(0.82, 0.97, t)
-	var sky := Color(0.84, 0.87, 0.84).lerp(Color(0.95, 0.70, 0.52), dusk).lerp(Color(0.16, 0.12, 0.26), night)
+	var sky := Color(0.84, 0.87, 0.84).lerp(Color(0.95, 0.70, 0.52), eve).lerp(Color(0.16, 0.12, 0.26), night)
 	env.background_color = sky
 	env.fog_light_color = sky
-	env.ambient_light_color = Color(0.86, 0.88, 0.80).lerp(Color(0.95, 0.76, 0.66), dusk).lerp(Color(0.42, 0.56, 0.64), night)
+	env.ambient_light_color = Color(0.86, 0.88, 0.80).lerp(Color(0.95, 0.76, 0.66), eve).lerp(Color(0.42, 0.56, 0.64), night)
 	env.ambient_light_energy = lerpf(0.62, 0.42, t)
 	sun.rotation_degrees = Vector3(lerpf(-36, -20, t), 180 + lerpf(-14, 20, t), 0)
-	sun.light_color = Color(1, 0.94, 0.80).lerp(Color(1.0, 0.62, 0.36), dusk).lerp(Color(0.55, 0.66, 1.0), night)
+	sun.light_color = Color(1, 0.94, 0.80).lerp(Color(1.0, 0.62, 0.36), eve).lerp(Color(0.55, 0.66, 1.0), night)
 	sun.light_energy = lerpf(0.88, 0.16, night)
+	if dusk:
+		# พลบค่ำทั้งวัน: เช้าม่วงฟ้าสว่าง เย็นม่วงกุหลาบ กลางคืนครามเข้ม
+		sky = Color(0.42, 0.42, 0.61).lerp(Color(0.48, 0.36, 0.55), eve).lerp(Color(0.13, 0.13, 0.28), night)
+		env.background_color = sky
+		env.fog_light_color = sky
+		env.ambient_light_color = Color(0.86, 0.86, 1.0).lerp(Color(1.0, 0.84, 0.95), eve).lerp(Color(0.56, 0.62, 0.95), night)
+		env.ambient_light_energy = lerpf(0.92, 0.62, night)
+		sun.light_color = Color(0.92, 0.90, 1.0).lerp(Color(1.0, 0.74, 0.74), eve).lerp(Color(0.55, 0.66, 1.0), night)
+		sun.light_energy = lerpf(0.42, 0.2, night)
+		for g: Array in _glows:
+			(g[0] as StandardMaterial3D).emission_energy_multiplier = g[1] * lerpf(1.0, g[2], night)
+		if _lantern:
+			_lantern.light_energy = lerpf(0.7, 1.6, night)
 	lamp.light_energy = lerpf(0.5, 2.0, night)
 	if _lamp_mat:
 		_lamp_mat.emission_energy_multiplier = lerpf(0.25, 1.1, night)
 	tea_lamp.light_energy = lerpf(0.3, 1.5, night)
+	if _water:
+		_water.albedo_color = Color(0.22, 0.60, 0.82, 0.80).lerp(Color(0.07, 0.22, 0.46, 0.88), night)
+		_water.emission_energy_multiplier = lerpf(0.30, 0.20, night)
 	if _candle:
 		_candle.light_energy = lerpf(0.25, 1.5, night)
 	for m in _cloth:
@@ -643,7 +752,7 @@ func set_time(t: float) -> void:
 	(shaft.material_override as StandardMaterial3D).albedo_color.a = lerpf(0.10, 0.0, night)
 	_xmas.visible = night > 0.05 and upstairs
 	for am in _amber:                  # หน้าต่างบ้านอีกหลังสว่างขึ้นตอนกลางคืน
-		am.emission_energy_multiplier = lerpf(0.35, 0.9, night)
+		am.emission_energy_multiplier = lerpf(1.5, 2.3, night) if dusk else lerpf(0.35, 0.9, night)
 	for k in _sakura.size():           # กลางวันเห็นต้นแห้ง กลางคืนดอกบานเต็มต้น
 		_dead[k].visible = night < 0.35
 		_sakura[k].visible = night >= 0.35
@@ -685,6 +794,8 @@ func _shell() -> void:
 	_box(Vector3(12.0, 0.3, 9.0), Vector3(-18.6, UP - 0.15, 0.3), WARM_GRAY)
 	# ผนังข้าง เว้นด้านหน้าให้เดินทะลุ
 	for w in [[-24.75, 0.0, UP - 0.3, 9.0, 0.3], [-24.75, UP, 9.4, 9.0, 0.3], [17.45, 0.0, 4.6, 9.0, 0.3], [-12.6, 0.0, UP - 0.3, 3.9, -2.25], [6.7, 0.0, 9.4, 3.9, -2.25]]:
+		if dusk and w[0] == -24.75 and w[1] == 0.0:
+			continue   # ผนังที่มีซุ้มโค้งมากับ annex.glb
 		_box(Vector3(0.3, w[2] - w[1], w[3]), Vector3(w[0], (w[1] + w[2]) / 2, w[4]), trim)
 	_box(Vector3(0.3, 9.4 - UP - 2.9, 9.0), Vector3(-12.6, UP + 2.9 + (9.4 - UP - 2.9) / 2, 0.3), trim)
 	_box(Vector3(0.3, 2.9, 5.4), Vector3(-12.6, UP + 1.45, 2.1), trim)
@@ -771,6 +882,7 @@ func _chaise() -> void:
 		m.position = Vector3(6.02, 0, -2.45)
 		m.rotation_degrees.y = -90
 		_blocks.append(Rect2(5.45, -3.6, 1.2, 2.3))
+		spots["chaise"] = {"at": Vector3(4.95, 0, -2.2), "focus": Vector3(6.0, 0.7, -2.4), "sit": Vector3(5.5, 0.22, -2.2), "dir": Vector2(-1, 0.25), "rect": Rect2(5.45, -3.6, 1.2, 2.3)}
 
 func set_curtain(v: float) -> void:
 	curtain_open = v
@@ -1069,6 +1181,7 @@ func _real_tea_shell() -> void:
 	_tea_model("tea_table", TEA_PROPS + Vector3(0, 0, -2.55), Vector3.ONE * TEA_K)
 	_tea_model("marbles", Vector3(12.05, 0.018, 0.2), Vector3(1.6, 1.0, 1.3))
 	_blocks.append(Rect2(15.85, -0.5, 1.3, 3.0))
+	spots["sofa"] = {"at": Vector3(15.4, 0, 1.06), "focus": Vector3(16.6, 0.8, 1.06), "sit": Vector3(15.93, 0.1, 1.06), "dir": Vector2(-1, 0.2), "rect": Rect2(15.85, -0.5, 1.3, 3.0)}
 	_blocks.append(Rect2(15.85, -3.8, 1.2, 1.2))
 
 func _tea_room() -> void:
@@ -1084,8 +1197,12 @@ func _tea_room() -> void:
 			_box(Vector3(0.12, 3.6, 0.2), Vector3(x, 2.3, -4.15), CREAM)
 		_box(Vector3(6.6, 0.1, 0.2), Vector3(11.3, 1.5, -4.15), CREAM)
 	# ต้นไม้นอกหน้าต่าง
-	_garden_tree(Vector3(9.3, 0, -6.5), 11, 4.9, 0)
-	_garden_tree(Vector3(12.9, 0, -7.4), 29, 4.4, 145)
+	if dusk:
+		_garden_tree(Vector3(5.6, -0.18, -8.3), 11, 3.28, 0)
+		_garden_tree(Vector3(9.5, -0.18, -11.3), 29, 2.95, 145)
+	else:
+		_garden_tree(Vector3(9.3, 0, -6.5), 11, 4.9, 0)
+		_garden_tree(Vector3(12.9, 0, -7.4), 29, 4.4, 145)
 	_petals = CPUParticles3D.new()
 	var pm := QuadMesh.new()
 	pm.size = Vector2(0.09, 0.07)
@@ -1222,7 +1339,11 @@ func _glow_panes(m: Node3D, c: Color, e: float) -> void:
 # ---------- ข้างนอก ----------
 
 func _outside() -> void:
-	if _pond_real:
+	var bed := Vector3(-9.2, -0.15, -7.25) if dusk else Vector3(-3.3, -0.15, -10.4)
+	if dusk:
+		_lotus_tint()
+		_dusk_garden()
+	elif _pond_real:
 		_lawn_with_hole()
 		_box(Vector3(1.5, 0.04, 5.0), Vector3(-12.4, -0.128, -11.7), Color(0.52, 0.48, 0.34))
 		_box(Vector3(8.4, 0.04, 1.3), Vector3(-16.8, -0.126, -9.85), Color(0.52, 0.48, 0.34))
@@ -1230,20 +1351,21 @@ func _outside() -> void:
 		var g := PlaneMesh.new()
 		g.size = Vector2(220, 150)
 		_mesh(g, Vector3(0, -0.15, -79.6), GRASS)
-	_box(Vector3(1.9, 0.04, 36.0), Vector3(0, -0.13, -23), Color(0.52, 0.48, 0.34))
-	_box(Vector3(12.0, 0.04, 1.5), Vector3(-6.6, -0.128, -13.6), Color(0.52, 0.48, 0.34))
-	_box(Vector3(13.0, 0.04, 1.5), Vector3(6.6, -0.128, -14.8), Color(0.52, 0.48, 0.34))
+	if not dusk:
+		_box(Vector3(1.9, 0.04, 36.0), Vector3(0, -0.13, -23), Color(0.52, 0.48, 0.34))
+		_box(Vector3(12.0, 0.04, 1.5), Vector3(-6.6, -0.128, -13.6), Color(0.52, 0.48, 0.34))
+		_box(Vector3(13.0, 0.04, 1.5), Vector3(6.6, -0.128, -14.8), Color(0.52, 0.48, 0.34))
 	_slot()
 	_box(Vector3(1.5, 0.3, 1.0), Vector3(-3.3, 0.0, -10.4), WOOD)
 	for i in 6:
 		var p := Vector3(-3.8 + (i % 3) * 0.5, 0.4, -10.65 + (i / 3) * 0.5)
 		_cyl(0.025, 0.5, p, LEAF)
 		_ball(0.13, p + Vector3(0, 0.3, 0), [DOT, CREAM][i % 2])
-	_fit("flowers", Vector3(1.5, 0.95, 1.0), Vector3(-3.3, -0.15, -10.4))
+	_fit("flowers", Vector3(1.5, 0.95, 1.0), bed)
 	if ResourceLoader.exists("res://models/set/rose.glb") and not ResourceLoader.exists("res://models/set/flowers.glb"):
 		for i in range(_slot_from, get_child_count()):
 			(get_child(i) as Node3D).visible = false
-		_flower_bed(Vector3(-3.3, -0.15, -10.4))
+		_flower_bed(bed)
 	_slot()
 	_cyl(0.07, 1.1, Vector3(2.2, 0.42, -19.4), WOOD)
 	_box(Vector3(0.5, 0.44, 0.7), Vector3(2.2, 1.15, -19.4), DOT)
@@ -1276,21 +1398,111 @@ func _outside() -> void:
 				var hm := mi.mesh.surface_get_material(k) as StandardMaterial3D
 				if hm.resource_name.begins_with("Amber"):
 					_amber.append(hm)
-	if ResourceLoader.exists("res://models/set/green_tree.glb"):
-		# แต่ละต้นหมุนคนละมุมและสูงไม่เท่ากัน
-		for d in [["green_tree", -9.0, -29.5, 7.2, 0.0], ["ancient", 9.6, -31.0, 7.4, 20.0], ["ancient", -14.5, -49.0, 9.5, 200.0],
-				["green_tree", 10.5, -50.0, 9.0, 165.0], ["green_tree", -23.5, -41.0, 8.0, 70.0], ["juniper", -28.0, -24.0, 4.6, 0.0]]:
+	if dusk:
+		# [โมเดล, x, z, สูง, หมุน, ระดับพื้น] ตำแหน่งคือกึ่งกลางพุ่ม
+		for d in [["green_tree", -7.62, -43.35, 7.2, 0.0, -0.17], ["ancient", 6.55, -30.54, 7.4, 20.0, -0.17], ["ancient", -6.55, -30.26, 7.4, 200.0, -0.17],
+				["green_tree", 7.73, -43.57, 7.2, 165.0, -0.17], ["green_tree", -42.4, -28.12, 4.88, 70.0, -0.17], ["juniper", -19.39, -29.2, 2.76, 0.0, -0.17], ["willow", -33.1, -32.63, 10.42, 0.0, -0.19]]:
 			var gt := load_fit(d[0], d[3])
 			if gt:
 				add_child(gt)
-				gt.position = Vector3(d[1], -0.17, d[2])
+				gt.rotation_degrees.y = d[4]
+				gt.position.y = d[5]
+				var bx := _bounds(gt).get_center()
+				gt.position += Vector3(d[1] - bx.x, 0, d[2] - bx.z)
+	elif ResourceLoader.exists("res://models/set/green_tree.glb"):
+		# แต่ละต้นหมุนคนละมุมและสูงไม่เท่ากัน
+		for d in [["green_tree", -9.0, -29.5, 7.2, 0.0], ["ancient", 9.6, -31.0, 7.4, 20.0], ["ancient", -14.5, -49.0, 9.5, 200.0],
+				["green_tree", 10.5, -50.0, 9.0, 165.0], ["green_tree", -23.5, -41.0, 8.0, 70.0], ["juniper", -28.0, -24.0, 4.6, 0.0], ["willow", -18.6, -27.2, 7.6, 0.0]]:
+			var gt := load_fit(d[0], d[3])
+			if gt:
+				add_child(gt)
+				# กิ่งหลิวห้อยต่ำกว่าโคนต้น จึงกดลงให้โคนติดดิน
+				gt.position = Vector3(d[1], -0.17 if d[0] != "willow" else -0.62, d[2])
 				gt.rotation_degrees.y = d[4]
 	else:
 		for d in [[-9.5, -49.0, 8.0], [8.0, -52.0, 9.0], [13.5, -47.0, 7.0], [-15.0, -53.0, 10.0], [-7.0, -30.0, 6.0], [8.5, -29.0, 5.5]]:
 			_cyl(0.2, 1.6, Vector3(d[0], 0.6, d[1]), WOOD)
 			_ball(1.5, Vector3(d[0], d[2] * 0.55 + 0.4, d[1]), HEDGE).scale = Vector3(0.95, d[2] / 3.0, 0.95)
 	for d in [[-46.0, -88.0, 18.0], [4.0, -98.0, 13.0], [48.0, -90.0, 22.0]]:
-		_cyl(27.0, d[2], Vector3(d[0], d[2] * 0.5 - 1.0, d[1]), Color(0.34, 0.45, 0.33), self, 0.5)
+		_cyl(27.0, d[2], Vector3(d[0], d[2] * 0.5 - 1.0, d[1]), Color(0.30, 0.31, 0.45) if dusk else Color(0.34, 0.45, 0.33), self, 0.5)
+
+func _bounds(n: Node3D) -> AABB:
+	var out := AABB()
+	var first := true
+	for m: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+		var a := m.global_transform * m.get_aabb()
+		out = a if first else out.merge(a)
+		first = false
+	return out
+
+## สวนพลบค่ำ: พื้น ทางเดิน ลานกลม บ่อ และกอบัวมาจากโมเดลเดียว วางตรงพิกัดโลก
+func _dusk_garden() -> void:
+	var far := PlaneMesh.new()
+	far.size = Vector2(240, 160)
+	_mesh(far, Vector3(0, -0.5, -84), Color(0.27, 0.29, 0.40)).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var m: Node3D = (load("res://models/set/dusk_garden.glb") as PackedScene).instantiate()
+	add_child(m)
+	for mi: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
+		for i in mi.mesh.get_surface_count():
+			var mt := mi.mesh.surface_get_material(i) as StandardMaterial3D
+			var id := mt.resource_name
+			if id.contains("ground") or id.contains("pond garden") or id.contains("planting"):
+				_skin(mt, "grass", 3.7, 0.7)
+			elif id.contains("leaf") or id.contains("petal"):
+				var k := 0 if id.contains("leaf") else 1
+				_tint[k].set_shader_parameter("base", mt.albedo_color)
+				mi.set_surface_override_material(i, _tint[k])
+			elif id.contains("water"):
+				mt.metallic_specular = 0.25
+				mt.roughness = 0.35
+			elif id.contains("lens edge") or id.contains("marker") or id.contains("inlay"):
+				_glows.append([mt, mt.emission_energy_multiplier, 2.2])
+			if not id.contains("Lotus"):
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+## อุโมงค์กับห้องปลาแก้วด้านซ้าย กระจกสีเหนือบันได และโคมกระดาษบนต้นไม้ในห้องนอน
+func _annex() -> void:
+	for id in ["annex", "lanterns", "annex_fish"]:
+		var m: Node3D = (load("res://models/set/%s.glb" % id) as PackedScene).instantiate()
+		add_child(m)
+		for mi: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
+			if id == "annex_fish":
+				_fish.append([mi, mi.position, mi.rotation.y])
+			for i in mi.mesh.get_surface_count():
+				var mt := mi.mesh.surface_get_material(i) as StandardMaterial3D
+				if mt.resource_name == "" or mt.resource_name.ends_with("sage plaster"):
+					_skin(mt, "plaster", 3.4, 0.6)
+				if mt.emission_enabled:
+					_glows.append([mt, mt.emission_energy_multiplier, 1.5])
+	_omni(Vector3(-29.9, 4.9, 0.9), 7.0, Color(0.55, 0.88, 1.0)).light_energy = 1.5
+	_lantern = _omni(Vector3(-16.8, UP + 3.2, -1.6), 6.0, Color(1.0, 0.80, 0.62))
+
+## เปลี่ยนสีวัสดุทั้งบ้านตามจานสีพลบค่ำ วัสดุที่เกมคุมแสงเองจะเปลี่ยนแค่สีผิว
+func _apply_palette() -> void:
+	var own: Array = [_lamp_mat, chair2_mat] + _cloth + _amber
+	var seen := {}
+	for top in get_children():
+		if top == _peek or top == _xmas or top == marker:
+			continue
+		for n in [top] + top.find_children("*", "MeshInstance3D", true, false):
+			if not n is MeshInstance3D or n.mesh == null:
+				continue
+			for s in n.mesh.get_surface_count():
+				var m := n.get_active_material(s) as StandardMaterial3D
+				if m == null or seen.has(m):
+					continue
+				seen[m] = true
+				var key := "%s|%s|%s|%s" % [n.mesh.resource_path.get_slice("::", 0).get_file(), m.resource_name, m.albedo_color.to_html(),
+					m.albedo_texture.resource_path.get_file() if m.albedo_texture else ""]
+				if not DuskPalette.MAP.has(key):
+					continue
+				var c: Array = DuskPalette.MAP[key][0]
+				var e: Array = DuskPalette.MAP[key][1]
+				m.albedo_color = Color(c[0], c[1], c[2], c[3])
+				if not e.is_empty() and not m in own:
+					m.emission_enabled = true
+					m.emission = Color(e[0], e[1], e[2])
+					_glows.append([m, e[3], 1.0 if e[3] > 0.4 else 0.55])
 
 ## แปลงดอกไม้: กุหลาบแดงกับคามิเลียชมพูจากโมเดล ก้านกับใบสร้างด้วยโค้ด
 func _flower_bed(at: Vector3) -> void:
@@ -1338,8 +1550,12 @@ func _in_water(p: Vector2) -> bool:
 
 ## ท่าลงน้ำของโมเดลจริงอยู่ด้านหน้า ตรงกลางเว้นที่ให้ลอยตัว
 func _fit_pond_paths() -> void:
-	_pond_real = ResourceLoader.exists("res://models/set/pond.glb")
-	if _pond_real:
+	_pond_real = dusk or ResourceLoader.exists("res://models/set/pond.glb")
+	if dusk:
+		spots["pond"] = {"at": Vector3(-24, 0, -12.5), "focus": Vector3(-24.4, 0.3, -14.6), "sit": Vector3(-25, -0.98, -16.8), "dir": Vector2(0.2, 1), "stand": true}
+		spots["write"] = {"at": Vector3(-20.6, 0, -13.6), "focus": Vector3(-21.6, 0.3, -15.6)}
+		spots["plants"] = {"at": Vector3(-7.4, 0, -8.4), "focus": Vector3(-9.0, 0.6, -7.5)}
+	elif _pond_real:
 		spots["pond"] = {"at": Vector3(-20, 0, -10.9), "focus": Vector3(-20, 0.3, -13.0), "sit": Vector3(-20, -0.98, -15.4), "dir": Vector2(0.2, 1), "stand": true}
 
 ## สนามหญ้าที่เจาะช่องวงรีไว้ให้บ่อ เพราะผิวน้ำต่ำกว่าพื้น
@@ -1376,20 +1592,17 @@ func _lawn_with_hole() -> void:
 	(mi.material_override as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
 	add_child(mi)
 
-func _pond_model() -> void:
-	var m: Node3D = (load("res://models/set/pond.glb") as PackedScene).instantiate()
-	add_child(m)
-	m.position = Vector3(POND.x, POND_Y, POND.y)
-	m.scale = Vector3.ONE * POND_K
+func _lotus_tint() -> void:
 	var sh := Shader.new()
 	sh.code = """shader_type spatial;
 render_mode cull_disabled;
 uniform vec3 tint : source_color = vec3(1.0);
 uniform float amount = 0.0;
 uniform float ref_light = 0.25;
+uniform vec4 base : source_color = vec4(1.0);
 void fragment() {
 	float l = dot(COLOR.rgb, vec3(0.3, 0.6, 0.1));
-	ALBEDO = mix(COLOR.rgb, tint * clamp(l / ref_light, 0.0, 2.2), amount);
+	ALBEDO = mix(COLOR.rgb * base.rgb, tint * clamp(l / ref_light, 0.0, 2.2), amount);
 	ROUGHNESS = 0.6;
 }"""
 	for i in 2:
@@ -1397,6 +1610,13 @@ void fragment() {
 		t.shader = sh
 		t.set_shader_parameter("ref_light", [0.2, 0.42][i])
 		_tint.append(t)
+
+func _pond_model() -> void:
+	var m: Node3D = (load("res://models/set/pond.glb") as PackedScene).instantiate()
+	add_child(m)
+	m.position = Vector3(POND.x, POND_Y, POND.y)
+	m.scale = Vector3.ONE * POND_K
+	_lotus_tint()
 	for mi: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
 		for i in mi.mesh.get_surface_count():
 			var mt := mi.mesh.surface_get_material(i) as StandardMaterial3D
@@ -1406,11 +1626,20 @@ void fragment() {
 			elif id.contains("petal"):
 				mi.set_surface_override_material(i, _tint[1])
 			elif id.contains("water"):
+				# น้ำสีฟ้าใส คลื่นมาจากรูปทรงของโมเดลเอง กลางคืนเข้มลงใน set_time
+				_water = StandardMaterial3D.new()
+				_water.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				_water.roughness = 0.16
+				_water.metallic_specular = 0.7
+				_water.emission_enabled = true
+				_water.emission = Color(0.10, 0.42, 0.62)
+				mi.set_surface_override_material(i, _water)
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _pond() -> void:
 	if _pond_real:
-		_pond_model()
+		if not dusk:
+			_pond_model()
 		var rt := TorusMesh.new()
 		rt.inner_radius = 0.42
 		rt.outer_radius = 0.72
@@ -1463,6 +1692,9 @@ func _pond() -> void:
 
 ## ห่วงยางมาอยู่รอบตัวเธอตอนลงน้ำ
 func ring_on(on: bool) -> void:
+	if dusk:
+		_ring.position = Vector3(-25, POND_Y + 0.12, -16.8) if on else Vector3(-23.2, POND_Y + 0.05, -15.2)
+		return
 	if _pond_real:
 		_ring.position = Vector3(-20, POND_Y + 0.12, -15.4) if on else Vector3(-18.4, POND_Y + 0.05, -14.6)
 		return
@@ -1473,7 +1705,8 @@ func _real_maze() -> void:
 	add_child(m)
 	m.position = Vector3(MAZE_C.x, -0.10, MAZE_C.y)
 	m.rotation_degrees.y = -90
-	_box(Vector3(3.4, 0.04, 1.5), Vector3(14.7, -0.127, -14.8), Color(0.52, 0.48, 0.34))
+	if not dusk:
+		_box(Vector3(3.4, 0.04, 1.5), Vector3(14.7, -0.127, -14.8), Color(0.52, 0.48, 0.34))
 	var side: Material
 	var crown: Material
 	for mi: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
@@ -1535,6 +1768,10 @@ func _maze_mesh() -> void:
 
 const GREEN_K := 1.2
 
+## หมุนระยะในเรือนกระจกตามทิศที่หันหน้า ฉากพลบค่ำหันหน้าไปทางทิศตะวันตก
+func _g(v: Vector3) -> Vector3:
+	return Vector3(-v.z, v.y, v.x) if dusk else v
+
 ## เรือนกระจกจริงแคบและลึกกว่ากล่องชั่วคราว จึงต้องปรับที่เดิน ที่นั่ง และกล้อง
 func _fit_greenhouse_paths() -> void:
 	_green_real = ResourceLoader.exists("res://models/set/greenhouse.glb")
@@ -1543,30 +1780,35 @@ func _fit_greenhouse_paths() -> void:
 	_green_area = Rect2(GREEN_AT.x - 2.2, GREEN_AT.z - 2.96, 4.4, 8.4)
 	_green_block = Rect2(GREEN_AT.x - 0.55, GREEN_AT.z - 1.91, 1.1, 0.95)
 	_fly = 1.5
-	spots["green"] = {"at": GREEN_AT + Vector3(-0.2, 0, -0.26), "focus": GREEN_AT + Vector3(0, 1.0, -1.36), "sit": GREEN_AT + Vector3(-0.1, 0.02, -1.16), "dir": Vector2(-0.41, 0.91)}
+	if dusk:
+		_green_area = Rect2(37.3, GREEN_AT.z - 2.2, 9.8, 4.4)
+		_green_block = Rect2(GREEN_AT.x + 0.96, GREEN_AT.z - 0.55, 0.95, 1.1)
+	spots["green"] = {"at": GREEN_AT + _g(Vector3(-0.2, 0, -0.26)), "focus": GREEN_AT + _g(Vector3(0, 1.0, -1.36)), "sit": GREEN_AT + _g(Vector3(-0.1, 0.02, -1.16)), "dir": Vector2(-0.91, -0.41) if dusk else Vector2(-0.41, 0.91)}
 
 func _greenhouse_real() -> void:
 	var m: Node3D = (load("res://models/set/greenhouse.glb") as PackedScene).instantiate()
 	add_child(m)
 	m.position = GREEN_AT
 	m.scale = Vector3.ONE * GREEN_K
+	m.rotation_degrees.y = -90.0 if dusk else 0.0
 	for mi: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
 		for i in mi.mesh.get_surface_count():
 			var mt := mi.mesh.surface_get_material(i) as StandardMaterial3D
 			if mt and mt.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# ฉากหลังมืดสองข้าง กับแผ่นสว่างหลังม่าน กันเห็นสนามทะลุออกไป
-	for b in [_box(Vector3(0.1, 9.4, 11.2), GREEN_AT + Vector3(-3.95, 4.6, 0.65), Color(0.07, 0.12, 0.05)),
-			_box(Vector3(0.1, 9.4, 11.2), GREEN_AT + Vector3(3.95, 4.6, 0.65), Color(0.07, 0.12, 0.05)),
-			_box(Vector3(7.8, 9.4, 0.1), GREEN_AT + Vector3(0, 4.6, -5.0), Color(0.98, 0.90, 0.58))]:
+	for b in [_box(Vector3(0.1, 9.4, 11.2), GREEN_AT + _g(Vector3(-3.95, 4.6, 0.65)), Color(0.07, 0.12, 0.05)),
+			_box(Vector3(0.1, 9.4, 11.2), GREEN_AT + _g(Vector3(3.95, 4.6, 0.65)), Color(0.07, 0.12, 0.05)),
+			_box(Vector3(7.8, 9.4, 0.1), GREEN_AT + _g(Vector3(0, 4.6, -5.0)), Color(0.98, 0.90, 0.58))]:
+		b.rotation_degrees.y = -90.0 if dusk else 0.0
 		b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# แสงอุ่นลอดกลางม่าน กับแสงเขียวจากหลังคา
-	_omni(GREEN_AT + Vector3(0, 3.0, -1.6), 7.0, Color(1.0, 0.86, 0.50)).light_energy = 1.8
-	_omni(GREEN_AT + Vector3(0, 6.2, 2.6), 9.0, Color(0.86, 1.0, 0.66)).light_energy = 1.5
+	_omni(GREEN_AT + _g(Vector3(0, 3.0, -1.6)), 7.0, Color(1.0, 0.86, 0.50)).light_energy = 1.8
+	_omni(GREEN_AT + _g(Vector3(0, 6.2, 2.6)), 9.0, Color(0.86, 1.0, 0.66)).light_energy = 1.5
 	for i in 4:
-		_crow(GREEN_AT + Vector3(-1.4 + i * 0.95, 0, 3.44 - (i % 2) * 2.0), 1)
+		_crow(GREEN_AT + _g(Vector3(-1.4 + i * 0.95, 0, 3.44 - (i % 2) * 2.0)), 1)
 	for i in 3:
-		_crow(GREEN_AT + Vector3(0, 4.2 + i * 1.1, 1.04), 2)
+		_crow(GREEN_AT + _g(Vector3(0, 4.2 + i * 1.1, 1.04)), 2)
 
 func _greenhouse() -> void:
 	if _green_real:
@@ -1665,6 +1907,11 @@ func _process(delta: float) -> void:
 	_fog_in = move_toward(_fog_in, 1.0 if maze_fog else 0.0, delta * 0.7)
 	env.fog_depth_begin = lerpf(20.0, 11.0, _fog_in)
 	env.fog_depth_end = lerpf(78.0, 30.0, _fog_in)
+	for k in _fish.size():
+		var f: Array = _fish[k]
+		var ft := _t * 0.55 + k * 1.9
+		(f[0] as Node3D).position = f[1] + Vector3(sin(ft) * 0.10, sin(ft * 1.3) * 0.05, cos(ft * 0.8) * 0.10)
+		(f[0] as Node3D).rotation.y = f[2] + sin(ft) * 0.22
 	for c: Dictionary in _crows:
 		var n: Node3D = c.n
 		var t: float = _t + c.ph
@@ -1699,8 +1946,8 @@ func _peek_house() -> void:
 	m.scale = Vector3.ONE * PEEK_K
 	m.rotation_degrees.y = 180
 	_glow_panes(m, Color(0.95, 0.96, 0.88), 0.9)
-	_box(Vector3(30, 0.1, 14), Vector3(0, -0.05, 0), Color(0.24, 0.31, 0.10), _peek)
-	_box(Vector3(30, 14, 0.1), Vector3(0, 6, -4.5), Color(0.40, 0.40, 0.37), _peek)
+	_box(Vector3(30, 0.1, 14), Vector3(0, -0.05, 0), Color(0.20, 0.21, 0.34) if dusk else Color(0.24, 0.31, 0.10), _peek)
+	_box(Vector3(30, 14, 0.1), Vector3(0, 6, -4.5), Color(0.33, 0.31, 0.46) if dusk else Color(0.40, 0.40, 0.37), _peek)
 	var day_sky := _box(Vector3(5.3, 3.1, 0.02), Vector3(0, 1.75, -1.75), Color(0.93, 0.95, 0.88), _peek)
 	(day_sky.material_override as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	for y in [1.25, 2.9]:
@@ -1804,7 +2051,7 @@ func _lens_only() -> void:
 	for k in 7:
 		marks.append(_box(Vector3(0.11, 0.035, 0.035), Vector3(9.1 + k * 0.2, 1.24, -0.55), GLOW))
 	for s in [["ที่ของฉัน", Vector3(9.7, 1.5, -0.55), 0.0045], ["ซ่อมแล้ว", Vector3(-15.3, UP + 2.2, -2.0), 0.0055],
-			["ใส่น้ำตรงนี้", Vector3(-20, 0.9, -13.4), 0.012], ["ทางนี้", GREEN_AT + Vector3(0, 2.6, 11.0) if _maze_real else Vector3(26.2, 2.2, -21.6), 0.012],
+			["ใส่น้ำตรงนี้", Vector3(-25, 0.9, -15.6) if dusk else Vector3(-20, 0.9, -13.4), 0.012], ["ทางนี้", Vector3(43.5, 2.6, -37.4) if _maze_real else Vector3(26.2, 2.2, -21.6), 0.012],
 			["ห้ามตก", Vector3(-9.0, 4.6, -1.6), 0.007], ["วาดใหม่พรุ่งนี้", Vector3(0, 5.0, -42.3), 0.016]]:
 		marks.append(_scribble(s[0], s[1], s[2]))
 	for m in marks:
