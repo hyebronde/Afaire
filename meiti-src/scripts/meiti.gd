@@ -42,10 +42,24 @@ func _ready() -> void:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.75, 0.75, 0.74)
 	c.material_override = mat
-	var real := World.load_fit("camera", 0.16)
+	var real := World.load_fit("camera", 0.34)
 	if real:
-		real.position = Vector3(0, -0.1, 0.2)
+		real.position = Vector3(0, -0.30, 0.27)
+		real.rotation_degrees.y = 28
 		cam_prop.add_child(real)
+		# สายคล้องคอสองเส้น
+		for sx: float in [-1.0, 1.0]:
+			var a := Vector3(sx * 0.09, 0.17, 0.06)
+			var z := Vector3(sx * 0.035, 0.02, 0.27)
+			var strap := MeshInstance3D.new()
+			var sb := BoxMesh.new()
+			sb.size = Vector3(0.016, 0.006, a.distance_to(z))
+			strap.mesh = sb
+			var sm := StandardMaterial3D.new()
+			sm.albedo_color = Color(0.32, 0.18, 0.10)
+			strap.material_override = sm
+			strap.transform = Transform3D(Basis.looking_at(z - a, Vector3.UP), (a + z) * 0.5)
+			cam_prop.add_child(strap)
 	else:
 		cam_prop.add_child(c)
 	cam_prop.visible = false

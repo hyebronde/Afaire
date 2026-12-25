@@ -23,15 +23,17 @@ func run() -> void:
 	w.set_curtain(1.0)
 	var c := w._cell(3, 3)
 	for v in [["bed_day", Vector3(-17.6, World.UP, 0.6), 0.1, ""], ["bed_night", Vector3(-17.6, World.UP, 0.6), 1.0, ""],
-		["hall", Vector3(0.6, 0, 1.4), 0.1, ""], ["stairs", Vector3.INF, 0.1, ""], ["radio", Vector3.ZERO, 0.1, "radio"],
+		["hall", Vector3(0.6, 0, 1.4), 0.1, ""], ["hall0", Vector3(0.6, 0, 1.4), 0.1, ""], ["hall5", Vector3(0.6, 0, 1.4), 0.1, ""], ["farn", Vector3(0.5, 0, -30), 1.0, ""], ["stairs", Vector3.INF, 0.1, ""], ["bed0", Vector3(-1.9, 0, -9.0), 0.1, ""], ["radio", Vector3.ZERO, 0.1, "radio"],
 		["empty", Vector3(-17.2, 0, 0.9), 0.1, ""], ["tea_day", Vector3.ZERO, 0.1, "chair1"], ["tea_night", Vector3.ZERO, 1.0, "chair2"],
-		["lawn", Vector3(0, 0, -10.5), 0.1, ""], ["pond", Vector3.ZERO, 0.1, "pond"], ["maze", Vector3(c.x, 0, c.y), 0.3, ""],
-		["green", Vector3.ZERO, 0.3, "green"], ["far", Vector3(0.5, 0, -36), 0.6, ""], ["peek", Vector3(0, 0, 0), 0.1, ""]]:
+		["lawn", Vector3(0, 0, -10.5), 0.1, ""], ["pond", Vector3.ZERO, 0.1, "pond"], ["pond2", Vector3.ZERO, 0.1, "pond"], ["pond3", Vector3.ZERO, 1.0, "pond"], ["pondside", Vector3(-20, 0, -10.9), 0.1, ""], ["maze", w.maze_at(0, 22.9), 0.3, ""], ["maze2", w.maze_at(0, 4.2), 0.3, ""], ["maze3", w.maze_at(-22.6, 1.0), 1.0, ""],
+		["green", Vector3.ZERO, 0.3, "green"], ["far", Vector3(0.5, 0, -36), 0.6, ""], ["peek1", Vector3.ZERO, 0.1, ""], ["peek2", Vector3.ZERO, 0.1, ""], ["peek3", Vector3.ZERO, 0.1, ""]]:
+		w.set_curtain({"hall0": 0.0, "hall5": 0.5}.get(v[0], 1.0))
 		w.set_time(v[2])
 		w.upstairs = v[0].begins_with("bed")
 		w.set_time(v[2])
 		w.stair_s = 0.55 if v[0] == "stairs" else -1.0
 		w.ring_on(v[3] == "pond")
+		w.set_day(2 if v[0] == "pond2" else (3 if v[0] == "pond3" else 1))
 		g.meiti.sitting = v[3] != "" and v[3] != "pond"
 		g.meiti.face(Vector2(0.2, 1))
 		if v[3] != "":
@@ -42,10 +44,14 @@ func run() -> void:
 		g.meiti.snap_face()
 		for i in 25: g.meiti._process(0.1)
 		g._look_third(1.0, true)
-		if v[0] == "peek":
-			w.set_day(2)
+		if v[0].begins_with("peek"):
+			w.set_day(int(v[0].right(1)))
 			g.cam.fov = 46
-			g.cam.position = World.PEEK + Vector3(0, 1.55, 3.6)
-			g.cam.rotation = Vector3(-0.06, 0, 0)
+			g.cam.position = World.PEEK + w.peek_cam
+			g.cam.rotation = Vector3(0.02, 0, 0)
+		w._fog_in = 1.0 if v[0].begins_with("maze") else 0.0
+		w.maze_fog = w._fog_in > 0.5
+		w.env.fog_depth_begin = lerpf(20.0, 11.0, w._fog_in)
+		w.env.fog_depth_end = lerpf(78.0, 30.0, w._fog_in)
 		await snap(v[0])
 	quit()

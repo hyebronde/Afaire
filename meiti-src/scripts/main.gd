@@ -218,6 +218,7 @@ func _zone_check() -> void:
 		return
 	zone_now = z
 	world.upstairs = z == "bedroom" or z == "stairs"
+	world.maze_fog = z == "maze" and world._maze_real
 	if z == "maze" or z == "green":
 		sfx.play("crow")
 	if not visited.has(z):
@@ -483,12 +484,13 @@ func _complete(id: String) -> void:
 				ui.toast("กด F เปิดอ่านตรงไหนก็ได้", 5.0)
 		"mailbox":
 			mail = ""
+			world.mail_flag(true)
 		"toy":
 			mode = Mode.PEEK
 			cam.cull_mask = 1
 			cam.fov = 46
-			cam.position = World.PEEK + Vector3(0, 1.55, 3.6)
-			cam.rotation = Vector3(-0.06, 0, 0)
+			cam.position = World.PEEK + world.peek_cam
+			cam.rotation = Vector3(0.02 if world.peek_cam.z > 5.0 else -0.06, 0, 0)
 		"pond":
 			world.ring_on(false)
 		"far":
@@ -502,7 +504,7 @@ func _complete(id: String) -> void:
 			sfx.play("bell")
 			if not has_camera:
 				world.camera_mesh.visible = true
-				ui.toast("จากตรงนี้ เธอเห็นบางอย่างแขวนอยู่บนกิ่งไม้", 5.0)
+				ui.toast("จากตรงนี้ เธอเห็นบางอย่างวางอยู่บนโต๊ะเล็ก", 5.0)
 		"camera":
 			has_camera = true
 			world.camera_mesh.visible = false
@@ -575,11 +577,14 @@ func _look_third(delta: float, snap := false) -> void:
 			if p.z < -3.2:
 				goal = Vector3(0, 2.4, 4.0)
 		"maze":
-			goal = p + Vector3(0, 10.0, 4.6)
+			goal = p + (Vector3(0, 11.5, 5.2) if world._maze_real else Vector3(0, 10.0, 4.6))
 			tilt = -65.0
 		"green":
 			goal = Vector3(clampf(p.x, 26.6, 30.6), 3.6, -20.0)
 			tilt = -9.0
+			if world._green_real:
+				goal = Vector3(clampf(p.x, world.GREEN_AT.x - 0.6, world.GREEN_AT.x + 0.6), 3.2, world.GREEN_AT.z + 11.14)
+				tilt = 3.0
 		"far":
 			goal = p + Vector3(0, 3.4, 8.0)
 			tilt = -3.0

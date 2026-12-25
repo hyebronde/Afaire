@@ -27,4 +27,23 @@ func _initialize() -> void:
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png("res://../shots/s_%d.png" % k)
 		k += 1
+	w.cup2.visible = true
+	w.camera_mesh.visible = true
+	g.meiti.sitting = false
+	g.meiti.cam_prop.visible = true
+	g.meiti.position = Vector3(15.0, 0, -2.6)
+	g.meiti.face(Vector2(0.1, 1))
+	g.meiti.snap_face()
+	for i in 25: g.meiti._process(0.1)
+	g.cam.fov = 34
+	g.cam.look_at_from_position(Vector3(14.2, 1.7, 1.6), Vector3(14.0, 0.9, -2.0))
+	for i in 3: await process_frame
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png("res://../shots/c_0.png")
+	for up in 2:
+		w.mail_flag(up == 1)
+		g.cam.look_at_from_position(Vector3(0.6, 1.7, -16.4), Vector3(2.2, 1.0, -19.4))
+		for i in 3: await process_frame
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("res://../shots/c_%d.png" % (up + 1))
 	quit()

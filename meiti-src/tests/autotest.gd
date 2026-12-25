@@ -65,7 +65,7 @@ func walk_route(from: Vector3, to: Vector3) -> int:
 	w.stair_s = -1.0
 	for q: Vector3 in w.route(from, to):
 		var n := 0
-		while n < 900:
+		while n < 2500:
 			n += 1
 			if w.stair_s >= 0.0:
 				p = w.climb(0.1 if q.y > 1.0 else -0.1)
@@ -77,7 +77,7 @@ func walk_route(from: Vector3, to: Vector3) -> int:
 			if d.length() < 0.12:
 				break
 			p = w.walk(p, d.normalized() * 0.09)
-		if n >= 900:
+		if n >= 2500:
 			stuck += 1
 			print("      ติดที่ ", p, " จะไป ", q)
 			p = q
@@ -103,7 +103,7 @@ func run() -> void:
 	for id in ["curtain", "letter"]:
 		ok(await use(id), "วันที่ 1: " + id)
 	ok(g.mail == "new" and g.mode == g.Mode.PLAY, "ถือจดหมายไว้ก่อนได้")
-	g.meiti.position = Vector3(26.0, 0, -26.0)
+	g.meiti.position = w.GREEN_AT + Vector3(-1.5, 0, 3.0)
 	await tap("mail")
 	ok(g.mode == g.Mode.LETTER and g.mail == "read", "เปิดจดหมายในเรือนกระจก")
 	await close_letter()
@@ -112,7 +112,7 @@ func run() -> void:
 	ok(await use("toy") and g.mode == g.Mode.PEEK, "ส่องบ้านของเล่น")
 	await tap("use")
 	ok(g.mode == g.Mode.PLAY, "ถอยออกจากบ้านของเล่น")
-	g.meiti.position = g._t_maze() if g.has_method("_t_maze") else Vector3(w._cell(2, 3).x, 0, w._cell(2, 3).y)
+	g.meiti.position = w.maze_at(0, 4.2) if w._maze_real else Vector3(w._cell(2, 3).x, 0, w._cell(2, 3).y)
 	await tap("mail")
 	await until(func() -> bool: return g.mode == g.Mode.PLAY)
 	ok(g.mail == "reply" and g.reply_place == "maze", "ตอบจดหมายในเขาวงกต")
