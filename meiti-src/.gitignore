@@ -1,0 +1,4 @@
+models/*.glb
+models/*.png
+models/*.import
+models/set/

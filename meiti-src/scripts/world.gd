@@ -12,11 +12,11 @@ var spots := {
 	"bed": {"at": Vector2(-3.4, -1.1), "focus": Vector3(-5.6, 0.9, -1.5)},
 	"curtain": {"at": Vector2(0, -2.6), "focus": Vector3(0, 1.9, -3.6)},
 	"letter": {"at": Vector2(-5.7, 1.1), "focus": Vector3(-6.8, 1.0, 0.5)},
-	"chair1": {"at": Vector2(5.6, 0.6), "focus": Vector3(6.2, 1.2, -0.7), "sit": Vector3(6.1, 0.42, -0.6)},
-	"chair2": {"at": Vector2(2.5, -0.8), "focus": Vector3(3.0, 1.2, -1.7), "sit": Vector3(3.0, 0.42, -1.6)},
+	"chair1": {"at": Vector2(5.6, 0.6), "focus": Vector3(6.2, 1.2, -0.7), "sit": Vector3(5.66, 0.0, -0.7)},
+	"chair2": {"at": Vector2(2.5, -0.8), "focus": Vector3(3.0, 1.2, -1.7), "sit": Vector3(3.38, 0.0, -1.7)},
 	"camera": {"at": Vector2(4.4, -2.4), "focus": Vector3(4.7, 1.75, -2.9)},
 	"plants": {"at": Vector2(-1.4, -8.4), "focus": Vector3(-2.7, 0.5, -8.6)},
-	"lake": {"at": Vector2(2.2, -9.6), "focus": Vector3(3.6, 0.8, -10.0), "sit": Vector3(3.4, 0.42, -10.0)},
+	"lake": {"at": Vector2(2.2, -9.6), "focus": Vector3(3.6, 0.8, -10.0), "sit": Vector3(3.5, 0.0, -9.62)},
 	"mailbox": {"at": Vector2(-0.4, -13.4), "focus": Vector3(-1.3, 1.1, -13.8)},
 }
 
@@ -32,6 +32,7 @@ var letter_mesh: MeshInstance3D
 var camera_mesh: Node3D
 var cup2: Node3D
 var chair2_mat: StandardMaterial3D
+var chair_glow := OmniLight3D.new()
 var chair_mark := Vector3(3.0, 1.2, -1.7)
 var sun: DirectionalLight3D
 var lamp: OmniLight3D
@@ -39,6 +40,8 @@ var shaft: MeshInstance3D
 var env: Environment
 var marker: MeshInstance3D
 var curtain_open := 0.0
+var SLOTS := {}
+var _slot_from := 0
 var _folds: Array = []
 var _cloth: Array[StandardMaterial3D] = []
 
@@ -58,6 +61,11 @@ func _ready() -> void:
 	_room()
 	_curtain()
 	_furniture()
+	add_child(chair_glow)
+	chair_glow.position = Vector3(3.2, 1.1, -1.1)
+	chair_glow.omni_range = 1.8
+	chair_glow.light_color = GLOW
+	chair_glow.light_energy = 0.0
 	_outside()
 	_lens_only()
 	marker = _ball(0.09, Vector3.ZERO, GLOW)
@@ -123,6 +131,55 @@ func _ball(r: float, pos: Vector3, c: Color, parent: Node3D = self) -> MeshInsta
 	m.height = r * 2
 	return _mesh(m, pos, c, parent)
 
+# ---------- ช่องเสียบโมเดลจริง ----------
+
+## เริ่มช่อง: ของที่สร้างหลังจากนี้คือกล่องชั่วคราวของชิ้นนั้น
+func _slot() -> void:
+	_slot_from = get_child_count()
+
+## ปิดช่อง: ถ้ามี models/set/<id>.glb จะซ่อนกล่องแล้ววางโมเดลแทน
+## size = ขนาดที่ต้องการ (กว้าง สูง ลึก), base = กึ่งกลางฐาน, yaw = องศาที่หมุน
+## โมเดลถูกย่อขยายเท่ากันทุกแกนตามความสูง จึงไม่บิดสัดส่วน
+func _fit(id: String, size: Vector3, base: Vector3, yaw := 0.0) -> void:
+	SLOTS[id] = {"size": size, "base": base}
+	var m := load_fit(id, size.y)
+	if m == null:
+		return
+	for i in range(_slot_from, get_child_count()):
+		(get_child(i) as Node3D).visible = false
+	add_child(m)
+	m.position = base
+	m.rotation_degrees.y = yaw
+
+## โหลด models/set/<id>.glb แล้วปรับให้สูงตามที่กำหนด ฐานอยู่ที่ศูนย์
+static func load_fit(id: String, height: float) -> Node3D:
+	var path := "res://models/set/%s.glb" % id
+	if not ResourceLoader.exists(path):
+		return null
+	var holder := Node3D.new()
+	var m: Node3D = (load(path) as PackedScene).instantiate()
+	holder.add_child(m)
+	var box := AABB()
+	var first := true
+	for n: MeshInstance3D in m.find_children("*", "MeshInstance3D", true, false):
+		var t := Transform3D.IDENTITY
+		var q: Node = n
+		while q != holder:
+			t = (q as Node3D).transform * t
+			q = q.get_parent()
+		var a := t * n.get_aabb()
+		box = a if first else box.merge(a)
+		first = false
+	if first or box.size.y <= 0.0:
+		return holder
+	var k := height / box.size.y
+	m.transform = Transform3D(Basis.from_scale(Vector3.ONE * k), Vector3(-box.get_center().x, -box.position.y, -box.get_center().z) * k) * m.transform
+	return holder
+
+func set_chair_glow(v: float) -> void:
+	chair2_mat.emission_energy_multiplier = v
+	chair_glow.light_energy = v * 4.0
+
 # ---------- แสงและเวลา ----------
 
 func _light() -> void:
@@ -184,11 +241,13 @@ func _room() -> void:
 	_box(Vector3(12.6, 0.2, 9.0), Vector3(-1.9, 4.9, 0.3), ceil_c)
 	_box(Vector3(3.8, 0.2, 5.6), Vector3(6.3, 4.9, 2.0), ceil_c)
 	# ต้นไม้
+	_slot()
 	var trunk := _cyl(0.85, 5.6, Vector3(6.7, 2.6, -3.0), WOOD, self, 0.5)
 	trunk.rotation_degrees.z = 7
 	for k in 3:
 		var br := _cyl(0.22, 3.0, Vector3(5.5 - k * 0.5, 4.1 + k * 0.15, -2.9 + k * 0.4), WOOD, self, 0.08)
 		br.rotation_degrees = Vector3(k * 14 - 10, 0, 62 + k * 7)
+	_fit("tree", Vector3(4.2, 5.8, 2.2), Vector3(6.4, 0, -2.9))
 	for p in [Vector3(4.3, 4.55, -2.7), Vector3(5.4, 5.3, -2.4), Vector3(3.5, 4.7, -2.2), Vector3(6.9, 5.7, -2.5), Vector3(5.0, 4.75, -3.2)]:
 		_ball(0.62, p, LEAF).scale = Vector3(1.4, 0.55, 1.0)
 	for k in 26:
@@ -232,51 +291,66 @@ func set_curtain(v: float) -> void:
 
 func _furniture() -> void:
 	# เตียง
+	_slot()
 	_box(Vector3(3.3, 0.45, 2.0), Vector3(-5.8, 0.25, -1.6), Color(0.70, 0.64, 0.54))
 	_box(Vector3(3.2, 0.25, 2.05), Vector3(-5.7, 0.58, -1.6), CREAM)
 	_box(Vector3(0.15, 1.3, 2.1), Vector3(-7.5, 0.65, -1.6), Color(0.78, 0.73, 0.62))
 	_box(Vector3(0.6, 0.22, 0.8), Vector3(-7.0, 0.8, -2.0), Color.WHITE)
 	_box(Vector3(0.6, 0.22, 0.8), Vector3(-7.0, 0.8, -1.15), Color.WHITE)
+	_fit("bed", Vector3(3.4, 1.3, 2.1), Vector3(-5.85, 0, -1.6), 90)
 	# โต๊ะข้างเตียง โทรศัพท์ จดหมาย
 	_box(Vector3(1.2, 0.85, 0.9), Vector3(-6.9, 0.43, 0.5), Color(0.74, 0.69, 0.58))
+	_slot()
 	_box(Vector3(0.36, 0.16, 0.3), Vector3(-7.2, 0.93, 0.35), Color(0.08, 0.08, 0.09))
 	_box(Vector3(0.44, 0.08, 0.1), Vector3(-7.2, 1.06, 0.35), Color(0.08, 0.08, 0.09))
+	_fit("phone", Vector3(0.46, 0.3, 0.36), Vector3(-7.2, 0.855, 0.35), 30)
 	letter_mesh = _box(Vector3(0.44, 0.03, 0.28), Vector3(-6.62, 0.88, 0.62), Color.WHITE)
 	letter_mesh.rotation_degrees.y = 14
 	# โคมไฟหัวเตียง
-	_cyl(0.05, 0.6, Vector3(-7.2, 0.9, -3.1), WOOD)
 	_box(Vector3(0.7, 0.6, 0.6), Vector3(-7.2, 0.3, -3.1), Color(0.74, 0.69, 0.58))
+	_slot()
+	_cyl(0.05, 0.6, Vector3(-7.2, 0.9, -3.1), WOOD)
 	var shade := _cyl(0.28, 0.34, Vector3(-7.2, 1.35, -3.1), GLOW, self, 0.17)
 	(shade.material_override as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fit("lamp", Vector3(0.56, 0.92, 0.56), Vector3(-7.2, 0.6, -3.1))
 	# โต๊ะชากับถ้วยสองใบ
-	_cyl(0.52, 0.07, Vector3(4.4, 0.78, -1.0), WOOD)
-	_cyl(0.07, 0.75, Vector3(4.4, 0.4, -1.0), WOOD)
+	_cyl(0.52, 0.07, Vector3(4.4, 0.64, -1.0), WOOD)
+	_cyl(0.07, 0.6, Vector3(4.4, 0.33, -1.0), WOOD)
 	_cyl(0.28, 0.06, Vector3(4.4, 0.04, -1.0), WOOD)
-	_cyl(0.08, 0.13, Vector3(4.62, 0.88, -0.95), Color(0.93, 0.80, 0.42), self, 0.11)
-	_cyl(0.08, 0.13, Vector3(4.18, 0.88, -1.05), Color(0.93, 0.80, 0.42), self, 0.11)
-	cup2 = _cyl(0.085, 0.02, Vector3(4.18, 0.93, -1.05), Color(0.45, 0.22, 0.10))   # ชาในถ้วยที่สอง
+	_cyl(0.08, 0.13, Vector3(4.62, 0.74, -0.95), Color(0.93, 0.80, 0.42), self, 0.11)
+	_cyl(0.08, 0.13, Vector3(4.18, 0.74, -1.05), Color(0.93, 0.80, 0.42), self, 0.11)
+	cup2 = _cyl(0.085, 0.02, Vector3(4.18, 0.79, -1.05), Color(0.45, 0.22, 0.10))   # ชาในถ้วยที่สอง
 	cup2.visible = false
 	# เก้าอี้นวมของเธอ
-	_box(Vector3(1.0, 0.45, 1.0), Vector3(6.2, 0.33, -0.7), LEATHER)
-	_box(Vector3(0.28, 1.25, 1.1), Vector3(6.75, 0.75, -0.7), LEATHER)
-	_box(Vector3(1.0, 0.3, 0.2), Vector3(6.2, 0.68, -1.2), LEATHER)
-	_box(Vector3(1.0, 0.3, 0.2), Vector3(6.2, 0.68, -0.2), LEATHER)
+	_slot()
+	_box(Vector3(1.0, 0.38, 1.0), Vector3(6.2, 0.19, -0.7), LEATHER)
+	_box(Vector3(0.28, 1.2, 1.2), Vector3(6.75, 0.6, -0.7), LEATHER)
+	_box(Vector3(0.95, 0.58, 0.2), Vector3(6.22, 0.29, -1.25), LEATHER)
+	_box(Vector3(0.95, 0.58, 0.2), Vector3(6.22, 0.29, -0.15), LEATHER)
+	_fit("armchair", Vector3(1.2, 1.2, 1.2), Vector3(6.3, 0, -0.7), -90)
 	# เก้าอี้อีกตัว
+	_slot()
 	chair2_mat = _mat(Color(0.80, 0.75, 0.64))
 	chair2_mat.emission = GLOW
 	chair2_mat.emission_enabled = true
 	chair2_mat.emission_energy_multiplier = 0.0
-	for part in [[Vector3(0.7, 0.1, 0.7), Vector3(3.0, 0.47, -1.7)], [Vector3(0.1, 0.95, 0.7), Vector3(2.68, 0.95, -1.7)],
-			[Vector3(0.08, 0.45, 0.08), Vector3(2.72, 0.22, -1.4)], [Vector3(0.08, 0.45, 0.08), Vector3(3.28, 0.22, -1.4)],
-			[Vector3(0.08, 0.45, 0.08), Vector3(2.72, 0.22, -2.0)], [Vector3(0.08, 0.45, 0.08), Vector3(3.28, 0.22, -2.0)]]:
+	for part in [[Vector3(0.7, 0.08, 0.7), Vector3(3.0, 0.34, -1.7)], [Vector3(0.08, 0.8, 0.7), Vector3(2.69, 0.74, -1.7)],
+			[Vector3(0.08, 0.32, 0.08), Vector3(2.72, 0.16, -1.4)], [Vector3(0.08, 0.32, 0.08), Vector3(3.28, 0.16, -1.4)],
+			[Vector3(0.08, 0.32, 0.08), Vector3(2.72, 0.16, -2.0)], [Vector3(0.08, 0.32, 0.08), Vector3(3.28, 0.16, -2.0)]]:
 		_box(part[0], part[1], CREAM).material_override = chair2_mat
+	_fit("wood_chair", Vector3(0.7, 1.14, 0.7), Vector3(3.0, 0, -1.7), 90)
 	# กล้องแขวนอยู่บนกิ่งไม้
 	camera_mesh = Node3D.new()
 	camera_mesh.position = Vector3(4.7, 1.75, -2.9)
 	add_child(camera_mesh)
-	_box(Vector3(0.42, 0.28, 0.18), Vector3.ZERO, Color(0.75, 0.75, 0.74), camera_mesh)
-	_box(Vector3(0.43, 0.15, 0.19), Vector3(0, -0.02, 0), Color(0.12, 0.11, 0.11), camera_mesh)
-	_cyl(0.1, 0.14, Vector3(0, 0, 0.14), Color(0.25, 0.25, 0.27), camera_mesh).rotation_degrees.x = 90
+	var real := load_fit("camera", 0.3)
+	if real:
+		real.position.y = -0.15
+		camera_mesh.add_child(real)
+	else:
+		_box(Vector3(0.42, 0.28, 0.18), Vector3.ZERO, Color(0.75, 0.75, 0.74), camera_mesh)
+		_box(Vector3(0.43, 0.15, 0.19), Vector3(0, -0.02, 0), Color(0.12, 0.11, 0.11), camera_mesh)
+		_cyl(0.1, 0.14, Vector3(0, 0, 0.14), Color(0.25, 0.25, 0.27), camera_mesh).rotation_degrees.x = 90
 	_box(Vector3(0.02, 2.2, 0.02), Vector3(0.17, 1.2, 0), LEATHER, camera_mesh)
 	camera_mesh.visible = false
 
@@ -288,23 +362,30 @@ func _outside() -> void:
 	_mesh(g, Vector3(0, -0.15, -64.2), GRASS)
 	_box(Vector3(1.9, 0.04, 10.0), Vector3(-0.2, -0.13, -9.4), Color(0.52, 0.48, 0.34))
 	# แปลงดอกไม้
+	_slot()
 	_box(Vector3(1.5, 0.3, 1.0), Vector3(-3.0, 0.0, -8.6), WOOD)
 	for i in 6:
 		var p := Vector3(-3.5 + (i % 3) * 0.5, 0.4, -8.85 + (i / 3) * 0.5)
 		_cyl(0.025, 0.5, p, LEAF)
 		_ball(0.13, p + Vector3(0, 0.3, 0), [DOT, CREAM][i % 2])
+	_fit("flowers", Vector3(1.5, 0.95, 1.0), Vector3(-3.0, -0.15, -8.6))
 	# ทะเลสาบ โซฟา พรมกลม
 	var water := _cyl(4.4, 0.04, Vector3(4.6, -0.12, -15.4), Color(0.20, 0.27, 0.34))
 	(water.material_override as StandardMaterial3D).roughness = 0.2
 	water.scale.z = 0.62
 	_cyl(1.9, 0.03, Vector3(3.4, -0.12, -9.7), Color(0.66, 0.22, 0.17))
-	_box(Vector3(2.0, 0.5, 0.9), Vector3(3.7, 0.15, -10.1), MUSTARD)
+	_slot()
+	_box(Vector3(2.0, 0.5, 0.9), Vector3(3.7, 0.13, -10.1), MUSTARD)
 	for k in 5:
 		_cyl(0.23, 0.95, Vector3(2.9 + k * 0.4, 0.55, -10.5), MUSTARD)
+	_fit("sofa", Vector3(2.0, 1.15, 1.1), Vector3(3.7, -0.12, -10.2))
 	# ตู้ไปรษณีย์
+	_slot()
 	_cyl(0.07, 1.1, Vector3(-1.3, 0.42, -13.8), WOOD)
 	_box(Vector3(0.5, 0.44, 0.7), Vector3(-1.3, 1.15, -13.8), DOT)
+	_fit("mailbox", Vector3(0.5, 1.5, 0.7), Vector3(-1.3, -0.13, -13.8), 25)
 	# บ้านหลังเล็กไกล ๆ รูปทรงชั่วคราว รอออกแบบของตัวเอง
+	_slot()
 	var h := Node3D.new()
 	h.position = Vector3(-0.6, -0.15, -34)
 	add_child(h)
@@ -315,6 +396,7 @@ func _outside() -> void:
 	_box(Vector3(0.9, 1.7, 0.1), Vector3(0, 0.85, 1.72), DOT, h)
 	for x in [-1.6, 1.6]:
 		_box(Vector3(0.9, 1.1, 0.1), Vector3(x, 2.7, 1.72), Color(0.25, 0.27, 0.30), h)
+	_fit("house", Vector3(5.8, 6.1, 3.8), Vector3(-0.6, -0.15, -34))
 	for d in [[-9.0, -30.0, 5.0], [7.5, -36.0, 7.0], [10.5, -31.0, 5.5], [-13.0, -38.0, 8.0]]:
 		_ball(1.6, Vector3(d[0], d[2] * 0.55, d[1]), Color(0.22, 0.34, 0.22)).scale = Vector3(0.75, d[2] / 3.0, 0.75)
 	for d in [[-26.0, -58.0, 13.0], [2.0, -62.0, 10.0], [28.0, -58.0, 16.0]]:

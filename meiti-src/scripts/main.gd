@@ -84,7 +84,7 @@ func start_day(d: int) -> void:
 	world.letter_mesh.visible = true
 	world.camera_mesh.visible = false
 	world.cup2.visible = day == 3
-	world.chair2_mat.emission_energy_multiplier = 0.0
+	world.set_chair_glow(0.0)
 	meiti.visible = true
 	meiti.position = Vector3(-3.3, 0, -0.9)
 	meiti.face(Vector2(0.4, 1))
@@ -160,6 +160,8 @@ func _process(delta: float) -> void:
 	world.marker.visible = false
 	ui.prompt.text = ""
 	meiti.moving = false
+	meiti.speed = 1.0
+	meiti.sitting = mode == Mode.BUSY and world.spots[act_id].has("sit")
 	match mode:
 		Mode.PLAY: _play(delta)
 		Mode.BUSY: _busy(delta)
@@ -236,6 +238,7 @@ func _interrupt() -> void:
 	if stats.first_interrupt < 0:
 		stats.first_interrupt = clock_day2
 	sfx.play("stop")
+	meiti.feel("Surprised", 1.4)
 	ui.toast("เธอหยุด")
 
 ## กิจวัตรเดินเองไปยังสิ่งถัดไปที่ยังไม่ได้ทำ
@@ -264,16 +267,17 @@ func _routine(delta: float) -> void:
 		ff = 1.0
 		var c: Vector3 = world.spots.chair2.focus
 		meiti.face(Vector2(c.x, c.z) - p)
-		world.chair2_mat.emission_energy_multiplier = 0.28 * sin(PI * clampf(wait / hold, 0, 1))
+		world.set_chair_glow(0.28 * sin(PI * clampf(wait / hold, 0, 1)))
 	else:
 		_face_spot(id)
 	wait += delta * ff
 	if wait >= hold:
 		wait = 0.0
-		world.chair2_mat.emission_energy_multiplier = 0.0
+		world.set_chair_glow(0.0)
 		_begin(id, true)
 
 func _step_to(goal: Vector2, d: float) -> void:
+	meiti.speed = 2.2 if Input.is_action_pressed("fast") else 1.0
 	var p := _pos2()
 	meiti.moving = true
 	meiti.face(goal - p)
@@ -334,7 +338,8 @@ func _begin(id: String, by_routine: bool) -> void:
 	_face_spot(id)
 	if world.spots[id].has("sit"):
 		meiti.position = world.spots[id].sit
-		meiti.face(Vector2(-1 if id == "chair1" else 1, 0.25) if id != "lake" else Vector2(0.2, 1))
+		meiti.face(Vector2(-1 if id == "chair1" else 1, 0) if id != "lake" else Vector2(0, 1))
+		meiti.snap_face()
 	if id == "curtain":
 		curtain_goal = 0.0 if world.curtain_open > 0.5 else 1.0
 		curtain_tw = create_tween()
@@ -377,6 +382,7 @@ func _complete(id: String) -> void:
 			mode = Mode.LETTER
 		"chair2":
 			key_found = true
+			meiti.feel("Smile", 3.0)
 			done["chair1"] = true
 			sfx.play("bell")
 			if not has_camera:
