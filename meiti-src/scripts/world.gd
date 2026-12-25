@@ -23,7 +23,7 @@ var spots := {
 	"bed": {"at": Vector3(-18.7, UP, -1.3), "focus": Vector3(-21.2, UP + 0.8, -1.6)},
 	"curtain": {"at": Vector3(0, 0, -2.6), "focus": Vector3(0, 1.9, -3.6)},
 	"letter": {"at": Vector3(2.3, 0, -2.2), "focus": Vector3(2.7, 0.1, -2.8)},
-	"chair1": {"at": Vector3(12.8, 0, 0.6), "focus": Vector3(13.4, 1.2, -0.7), "sit": Vector3(12.86, 0, -0.7), "dir": Vector2(-1, 0)},
+	"chair1": {"at": Vector3(12.8, 0, 0.6), "focus": Vector3(13.4, 1.2, -0.7), "sit": Vector3(12.9, 0.187, -0.7), "dir": Vector2(-1, 0)},
 	"chair2": {"at": Vector3(9.7, 0, -0.8), "focus": Vector3(10.2, 1.2, -1.7), "sit": Vector3(10.58, 0, -1.7), "dir": Vector2(1, 0)},
 	"camera": {"at": Vector3(15.2, 0, -2.3), "focus": Vector3(15.4, 1.75, -3.6)},
 	"plants": {"at": Vector3(-1.9, 0, -10.2), "focus": Vector3(-3.2, 0.5, -10.4)},
@@ -354,7 +354,7 @@ func _slot() -> void:
 ## size = ขนาดที่ต้องการ (กว้าง สูง ลึก), base = กึ่งกลางฐาน, yaw = องศาที่หมุน
 ## โมเดลถูกย่อขยายเท่ากันทุกแกนตามความสูง จึงไม่บิดสัดส่วน
 func _fit(id: String, size: Vector3, base: Vector3, yaw := 0.0) -> void:
-	SLOTS[id] = {"size": size, "base": base}
+	SLOTS[id] = {"size": size, "base": base, "nodes": get_children().slice(_slot_from), "yaw": yaw}
 	var m := load_fit(id, size.y)
 	if m == null:
 		return
@@ -654,7 +654,7 @@ func _tea_room() -> void:
 	_box(Vector3(0.28, 1.2, 1.2), Vector3(13.95, 0.6, -0.7), LEATHER)
 	_box(Vector3(0.95, 0.58, 0.2), Vector3(13.42, 0.29, -1.25), LEATHER)
 	_box(Vector3(0.95, 0.58, 0.2), Vector3(13.42, 0.29, -0.15), LEATHER)
-	_fit("armchair", Vector3(1.2, 1.2, 1.2), Vector3(13.5, 0, -0.7), -90)
+	_fit("armchair", Vector3(1.2, 1.0, 1.0), Vector3(13.5, 0, -0.7), -90)
 	chair2_mat = _mat(Color(0.80, 0.75, 0.64))
 	chair2_mat.emission = GLOW
 	chair2_mat.emission_enabled = true
